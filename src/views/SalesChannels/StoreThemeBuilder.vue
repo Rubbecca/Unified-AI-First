@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import MpAlert from '@/components/MpAlert.vue'
+import MpTagChip from '@/components/MpTagChip.vue'
 import MpBuilderShell from '@/components/MpBuilderShell.vue'
 import MpStatusChip from '@/components/MpStatusChip.vue'
 import MpEmptyState from '@/components/MpEmptyState.vue'
@@ -22,6 +23,12 @@ import { useCopilotStore } from '@/stores/useCopilot'
 import { useSalesChannelsStore } from '@/stores/useSalesChannels'
 import { useStoreThemesStore } from '@/stores/useStoreThemes'
 import { useStorefrontStore } from '@/stores/useStorefront'
+import { useCommerceStore } from '@/stores/useCommerce'
+import { MAX_PLANS_PER_PRODUCT, discountedMoney, track, useSellingPlansStore } from '@/stores/useSellingPlans'
+import { ONE_TIME_KEY, defaultChoiceKey, intervalKey, optionLabel, purchaseChoices } from '@/views/Storefront/StorefrontPurchaseOptions.vue'
+import type { PurchaseBlockSettings, PurchaseWidgetStyle } from '@/stores/useSellingPlans'
+import { formatMoney, parseDecimal, zero } from '@/maropay/money'
+import type { PurchasePreview } from '@/components/saleschannels/StorefrontPreview.vue'
 import {
   blockCatalog,
   getBlockDef,
@@ -31,6 +38,7 @@ import {
   TEMPLATE_TYPE_LABELS,
   type TemplateType,
   type ThemeBlock,
+  type ThemeBlockDef,
   type ThemeSection,
   type ThemeSectionDef,
   type ThemeStyles,
@@ -212,11 +220,25 @@ function moveBlock(sectionId: string, blockId: string, offset: number) {
   themesStore.moveBlock(theme.value.id, activeTemplate.value, sectionId, blockId, offset)
 }
 
+/** Blocks the section's Add block menu offers (some only fit one section kind). */
+function blocksFor(section: ThemeSection): ThemeBlockDef[] {
+  return blockCatalog.filter((def) => !def.sections || def.sections.includes(section.kind))
+}
+
+function blockTaken(section: ThemeSection, def: ThemeBlockDef): boolean {
+  return Boolean(def.unique && section.blocks?.some((b) => b.kind === def.kind))
+}
+
 /** Add a block, keep the section expanded, then select + flag it "New". */
 function addBlockToSection(sectionId: string, kind: string) {
   if (!theme.value) return
   const block = themesStore.addBlock(theme.value.id, activeTemplate.value, sectionId, kind)
   if (!block) return
+  if (kind === PURCHASE_BLOCK) {
+    // The block shows the store-wide settings it edits.
+    themesStore.updateBlock(theme.value.id, activeTemplate.value, sectionId, block.id, { settings: purchaseBlockFields.value })
+    track('subscription_block_added', { theme: theme.value.name, template: activeTemplate.value })
+  }
   const next = new Set(expandedSectionIds.value)
   next.add(sectionId)
   expandedSectionIds.value = next
@@ -316,15 +338,118 @@ function settingNum(key: string, fallback: number): number {
   return typeof value === 'number' ? value : fallback
 }
 
+// ── Purchase options block (subscribe and save) ──────────────────────────────
+// Its settings live store-wide in useSellingPlans.blockSettings (one set per
+// store in the prototype), so the panel reads and writes there, and the block
+// keeps a copy. The preview needs a product with a plan: the merchant picks one.
+const PURCHASE_BLOCK = 'purchase-options'
+const sellingPlans = useSellingPlansStore()
+const commerce = useCommerceStore()
+
+const STYLE_LABELS: Record<PurchaseWidgetStyle, string> = { cards: 'Cards', radio: 'Radio buttons', dropdown: 'Dropdown' }
+
+const purchaseBlockFields = computed<Record<string, string | boolean>>(() => ({
+  widgetStyle: STYLE_LABELS[sellingPlans.blockSettings.widgetStyle],
+  // 'one_time', or 'sub:<interval>' ('sub:' = the plan's default option).
+  defaultSelection: sellingPlans.blockSettings.defaultSelection === 'subscription' ? `sub:${sellingPlans.blockSettings.defaultInterval}` : ONE_TIME_KEY,
+  policyText: sellingPlans.blockSettings.policyText,
+  termsUrl: sellingPlans.blockSettings.termsUrl,
+  showCardBadge: sellingPlans.blockSettings.showCardBadge,
+}))
+
+function setPurchaseSetting(key: string, value: string | number | boolean) {
+  const next: Partial<PurchaseBlockSettings> = {}
+  if (key === 'widgetStyle') {
+    next.widgetStyle = (Object.keys(STYLE_LABELS) as PurchaseWidgetStyle[]).find((k) => STYLE_LABELS[k] === value) ?? 'cards'
+  } else if (key === 'defaultSelection') {
+    const sub = String(value).startsWith('sub:')
+    next.defaultSelection = sub ? 'subscription' : 'one_time'
+    next.defaultInterval = sub ? String(value).slice(4) : ''
+  }
+  else if (key === 'policyText' || key === 'termsUrl') next[key] = String(value)
+  else if (key === 'showCardBadge') next.showCardBadge = value === true
+  sellingPlans.blockSettings = { ...sellingPlans.blockSettings, ...next }
+}
+
+// Product template entity picker (toolbar): the product the canvas renders.
+// Subscription products come first, so the merchant can find one that shows
+// the Purchase options block.
+const previewProductItems = computed(() => commerce.products
+  .filter((p) => p.publishStatus === 'Published')
+  .sort((a, b) => Number(sellingPlans.hasActivePlan(b.id)) - Number(sellingPlans.hasActivePlan(a.id)))
+  .map((p) => ({ title: p.name, value: p.id, subtitle: sellingPlans.hasActivePlan(p.id) ? 'Subscription' : undefined })))
+const previewProductId = ref<number | null>(previewProductItems.value[0]?.value ?? null)
+const previewProduct = computed(() => commerce.products.find((p) => p.id === previewProductId.value))
+const previewHasPlan = computed(() => !!previewProduct.value && sellingPlans.hasActivePlan(previewProduct.value.id))
+
+/** Every choice the preview product offers (one-time, then each plan option). */
+const previewChoices = computed(() => {
+  const p = previewProduct.value
+  if (!p) return []
+  const variantId = p.detail?.hasVariants ? p.detail.variantsList[0]?.id : undefined
+  const plans = sellingPlans.activePlansFor(p.id, variantId).slice(0, MAX_PLANS_PER_PRODUCT)
+  if (!plans.length) return []
+  return purchaseChoices(plans, sellingPlans.purchaseOptionFor(p.id) === 'subscription_only')
+})
+
+/**
+ * Default selection items, from the preview product's choices. A subscription
+ * default is stored by interval, so it carries to other products that offer it.
+ */
+const defaultSelectionItems = computed(() => {
+  const items: { title: string; value: string }[] = []
+  const seen = new Set<string>()
+  for (const c of previewChoices.value) {
+    if (!c.option) { items.push({ title: 'One-time purchase', value: ONE_TIME_KEY }); continue }
+    const key = intervalKey(c.option)
+    if (seen.has(key)) continue
+    seen.add(key)
+    items.push({ title: c.option.discountPct ? `${c.title} · save ${c.option.discountPct}%` : c.title, value: `sub:${key}` })
+  }
+  if (!items.some((i) => i.value === ONE_TIME_KEY)) items.unshift({ title: 'One-time purchase (hidden: subscription only)', value: ONE_TIME_KEY })
+  items.push({ title: 'Subscription: the plan’s default option', value: 'sub:' })
+  const current = String(purchaseBlockFields.value.defaultSelection)
+  if (!items.some((i) => i.value === current)) items.push({ title: `${current.slice(4)} (not offered on this product)`, value: current })
+  return items
+})
+
+function fieldItems(f: { key: string; options?: string[] }) {
+  return isPurchaseBlock.value && f.key === 'defaultSelection' ? defaultSelectionItems.value : f.options
+}
+
+const purchasePreview = computed<PurchasePreview | null>(() => {
+  const p = previewProduct.value
+  if (!p) return null
+  const price = p.detail?.hasVariants ? p.detail.variantsList[0]?.price || p.price : p.price
+  const currency = 'USD'
+  const s = sellingPlans.blockSettings
+  const base = { productName: p.name, price: formatMoney(parseDecimal(price, currency) ?? zero(currency)), style: s.widgetStyle }
+  const choices = previewChoices.value
+  if (!choices.length) return { ...base, options: [], frequency: null, policyText: '', termsLink: false }
+  const selectedKey = defaultChoiceKey(choices, s)
+  const multiPlan = new Set(choices.map((c) => c.plan?.id).filter(Boolean)).size > 1
+  const options = choices.map((c, i) => ({
+    label: c.option?.discountPct ? `${c.title} · save ${c.option.discountPct}%` : c.title,
+    price: c.option ? formatMoney(discountedMoney(price, c.option.discountPct, currency)) : base.price,
+    selected: c.key === selectedKey,
+    // Plan heading above each plan's first option.
+    group: c.plan && choices[i - 1]?.plan !== c.plan ? optionLabel(c.plan) : undefined,
+    dropdownLabel: c.plan && multiPlan ? `${c.plan.shopperLabel}: ${c.title}` : undefined,
+  }))
+  return { ...base, options, frequency: null, policyText: s.policyText, termsLink: !!s.termsUrl }
+})
+
 // ── Block-setting helpers (mirror the section ones, via updateBlock) ─────────
 function setBlockSetting(key: string, value: string | number | boolean) {
   if (!theme.value || selected.value?.type !== 'block') return
+  if (selectedBlock.value?.kind === PURCHASE_BLOCK) setPurchaseSetting(key, value)
   themesStore.updateBlock(theme.value.id, activeTemplate.value, selected.value.sectionId, selected.value.id, {
     settings: { [key]: value },
   })
 }
 
 function blockSettingText(key: string): string {
+  if (selectedBlock.value?.kind === PURCHASE_BLOCK) return String(purchaseBlockFields.value[key] ?? '')
   return String(selectedBlock.value?.settings[key] ?? '')
 }
 
@@ -340,7 +465,10 @@ const isBlockSelected = computed(() => selected.value?.type === 'block')
 const panelFields = computed(() =>
   isBlockSelected.value ? (selectedBlockDef.value?.fields ?? []) : (selectedSectionDef.value?.fields ?? []),
 )
-const panelSettings = computed(() => (isBlockSelected.value ? selectedBlock.value?.settings : selectedSection.value?.settings) ?? {})
+const isPurchaseBlock = computed(() => selectedBlock.value?.kind === PURCHASE_BLOCK)
+const panelSettings = computed(() => (isBlockSelected.value
+  ? isPurchaseBlock.value ? purchaseBlockFields.value : selectedBlock.value?.settings
+  : selectedSection.value?.settings) ?? {})
 
 function panelSet(key: string, value: string | number | boolean) {
   if (isBlockSelected.value) setBlockSetting(key, value)
@@ -690,6 +818,23 @@ onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
         class="tb-template-select flex-shrink-0"
         aria-label="Template type"
       ></v-select>
+      <!-- Entity picker: which product the Product template renders. -->
+      <v-autocomplete
+        v-if="activeTemplate === 'product'"
+        v-model="previewProductId"
+        :items="previewProductItems"
+        item-props
+        hide-details
+        prepend-inner-icon="package"
+        class="tb-entity-select flex-shrink-0 ml-2"
+        aria-label="Preview product"
+        placeholder="Pick a product"
+      >
+        <template #selection="{ item }">
+          <span class="text-truncate">{{ item.title }}</span>
+          <MpTagChip v-if="sellingPlans.hasActivePlan(item.value)" name="Subscription" color="violet" size="sm" class="ml-2 flex-shrink-0" />
+        </template>
+      </v-autocomplete>
     </template>
 
     <template #actions>
@@ -928,8 +1073,9 @@ onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
                 </template>
                 <v-list density="compact">
                   <v-list-item
-                    v-for="def in blockCatalog"
+                    v-for="def in blocksFor(section)"
                     :key="def.kind"
+                    :disabled="blockTaken(section, def)"
                     @click="addBlockToSection(section.id, def.kind)"
                   >
                     <template #prepend>
@@ -1041,6 +1187,7 @@ onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
               :pending-ids="[...newSectionIds]"
               :pending-block-ids="[...newBlockIds]"
               :generating="generating"
+              :purchase-preview="purchasePreview"
               @select="selectSection"
               @select-block="selectBlock"
             />
@@ -1082,6 +1229,10 @@ onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
               <v-divider v-if="panelFields.length"></v-divider>
             </template>
 
+            <MpAlert v-if="isPurchaseBlock && !previewHasPlan" tone="warning" live="off">
+              {{ previewProduct?.name ?? 'This product' }} has no active subscription plan, so shoppers won't see this block. Pick a subscription product in the product picker above the canvas to preview it.
+            </MpAlert>
+
             <!-- Shared schema-driven field renderer (section + block) -->
             <template v-for="f in panelFields" :key="f.key">
               <v-textarea
@@ -1096,7 +1247,7 @@ onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
                 v-else-if="f.type === 'select'"
                 :model-value="panelText(f.key)"
                 :label="f.label"
-                :items="f.options"
+                :items="fieldItems(f)"
                 @update:model-value="(v: string) => panelSet(f.key, v)"
               ></v-select>
               <v-switch
@@ -1145,7 +1296,10 @@ onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
               ></v-text-field>
             </template>
 
-            <MpAlert tone="info" live="off">
+            <MpAlert v-if="isPurchaseBlock" tone="info" live="off">
+              These settings are store-wide and apply to the storefront straight away. Plans and products are set in Products › Subscription plans.
+            </MpAlert>
+            <MpAlert v-else tone="info" live="off">
               Changes apply to the preview as you type. Publish the theme to make them live.
             </MpAlert>
           </MpFormGrid>
@@ -1265,6 +1419,15 @@ onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
   min-width: 0;
   overflow: hidden;
 }
+.tb-entity-select {
+  width: 300px;
+}
+
+/* Keep the picker one line high while typing a search. */
+.tb-entity-select :deep(.v-field__input) {
+  flex-wrap: nowrap;
+}
+
 .tb-template-select {
   max-width: 190px;
 }

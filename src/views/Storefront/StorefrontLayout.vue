@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, provide, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMaropayStore } from '@/stores/useMaropay'
 import { useSalesChannelsStore } from '@/stores/useSalesChannels'
 import { useStoreThemesStore } from '@/stores/useStoreThemes'
 import { useStorefrontStore } from '@/stores/useStorefront'
 import { useStorefrontCartStore } from '@/stores/useStorefrontCart'
+import { useSellingPlansStore } from '@/stores/useSellingPlans'
 import { money } from '@/maropay/money'
 import type { Money } from '@/maropay/money'
 import { storefrontOffer } from '@/maropay/storefront'
@@ -31,6 +32,7 @@ const themes = useStoreThemesStore()
 const storefronts = useStorefrontStore()
 const maropay = useMaropayStore()
 const cart = useStorefrontCartStore()
+const sellingPlans = useSellingPlansStore()
 
 const accountId = computed(() => String(route.params.accountId ?? '2000290'))
 const channelId = computed(() => String(route.params.channelId ?? ''))
@@ -68,6 +70,24 @@ const themeVars = computed(() => storefrontThemeVars(theme.value?.styles))
 // ── Header ──────────────────────────────────────────────────────────────
 const menuOpen = ref(false)
 watch(() => route.fullPath, () => { menuOpen.value = false })
+
+// Account: a plain link to sign in, or — when the demo shopper has subscriptions
+// (subscribe and save) — a small menu with My account and Subscriptions.
+const hasSubscriptions = computed(() => sellingPlans.shopperSubscriptions.length > 0)
+const accountOpen = ref(false)
+const accountMenu = ref<HTMLElement | null>(null)
+watch(() => route.fullPath, () => { accountOpen.value = false })
+function onDocClick(e: MouseEvent): void {
+  if (accountOpen.value && accountMenu.value && !accountMenu.value.contains(e.target as Node)) accountOpen.value = false
+}
+function onAccountKey(e: KeyboardEvent): void {
+  if (e.key === 'Escape' && accountOpen.value) {
+    accountOpen.value = false
+    accountMenu.value?.querySelector('button')?.focus()
+  }
+}
+onMounted(() => document.addEventListener('click', onDocClick))
+onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
 const query = ref('')
 function search(): void {
@@ -129,7 +149,16 @@ function subscribe(): void {
               <v-icon size="16">search</v-icon>
             </button>
           </form>
-          <StorefrontAnchor href="/user/login" class="sf-icon-btn" aria-label="Account">
+          <div v-if="hasSubscriptions" ref="accountMenu" class="sf-account" @keydown="onAccountKey">
+            <button type="button" class="sf-icon-btn" aria-label="Account" aria-haspopup="true" :aria-expanded="accountOpen" aria-controls="sf-account-menu" @click="accountOpen = !accountOpen">
+              <v-icon size="20">user-round</v-icon>
+            </button>
+            <ul v-show="accountOpen" id="sf-account-menu" class="sf-account__menu" aria-label="Account">
+              <li><StorefrontAnchor href="/account/orders">Orders</StorefrontAnchor></li>
+              <li><StorefrontAnchor href="/account/subscriptions?from=menu">Subscriptions</StorefrontAnchor></li>
+            </ul>
+          </div>
+          <StorefrontAnchor v-else href="/user/login" class="sf-icon-btn" aria-label="Account">
             <v-icon size="20">user-round</v-icon>
           </StorefrontAnchor>
           <StorefrontAnchor href="/wishlist-page" class="sf-icon-btn" aria-label="Wishlist">
@@ -236,6 +265,38 @@ function subscribe(): void {
   background: none;
   color: inherit;
   cursor: pointer;
+}
+
+/* Account menu */
+.sf-account {
+  position: relative;
+}
+
+.sf-account__menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 10;
+  min-width: 180px;
+  margin: 0;
+  padding: 6px 0;
+  list-style: none;
+  border: 1px solid var(--sf-divider);
+  border-radius: 8px;
+  background: var(--sf-bg, var(--sf-bg-fallback));
+  box-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.25);
+  font-size: 14px;
+}
+
+.sf-account__menu a {
+  display: block;
+  padding: 8px 16px;
+}
+
+.sf-account__menu a:focus-visible,
+.sf-icon-btn:focus-visible {
+  outline: 2px solid var(--sf-accent, #2563eb);
+  outline-offset: 2px;
 }
 
 /* Header */

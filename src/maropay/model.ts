@@ -680,6 +680,30 @@ export interface CheckoutLineItem {
   sku: string
   qty: number
   price: string
+  /** Subscribe and save: set when the line starts or renews a subscription. */
+  subscription?: CheckoutLineSubscription
+}
+
+/**
+ * The subscription a checkout or order line belongs to (subscribe and save,
+ * useSellingPlans). The id is fixed when the shopper pays, so the order, the
+ * receipt and My subscriptions all point at the same subscription.
+ */
+export interface CheckoutLineSubscription {
+  subscriptionId: string
+  productId: number
+  productName: string
+  variantId?: number
+  variantTitle?: string
+  planId: string
+  planLabel: string
+  frequency: { count: number; unit: 'week' | 'month' }
+  discountPct: number
+  /** Unit price before and after the subscription discount, decimal strings. */
+  unitPriceBefore: string
+  unitPriceAfter: string
+  /** 1 = the order that started the subscription; 2+ = a recurring order. */
+  sequence: number
 }
 
 /** Enough of a checkout-created order to rebuild it after reload (Commerce is not persisted). */

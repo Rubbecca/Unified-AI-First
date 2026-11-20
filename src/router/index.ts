@@ -119,6 +119,10 @@ const routes: RouteRecordRaw[] = [
   { path: '/commerce/:accountId/inventory', name: 'Inventory', component: () => import('@/views/Products/Inventory.vue'), meta: sharedCommerceGate },
   // Price lists and reservations sit on their UAT paths; the previous sandbox
   // paths redirect so older links and bookmarks keep working.
+  // Subscribe and save: selling plans (PRD: Recurring product purchase - subscription management).
+  { path: '/commerce/:accountId/subscription-plans/new', name: 'SellingPlanNew', component: () => import('@/views/Products/SellingPlanEditor.vue'), meta: { ...sharedCommerceGate, builderShell: true } },
+  { path: '/commerce/:accountId/subscription-plans/:planId/edit', name: 'SellingPlanEdit', component: () => import('@/views/Products/SellingPlanEditor.vue'), meta: { ...sharedCommerceGate, builderShell: true } },
+  { path: '/commerce/:accountId/subscription-plans', name: 'SellingPlans', component: () => import('@/views/Products/SellingPlans.vue'), meta: sharedCommerceGate },
   { path: '/commerce/:accountId/price-lists', name: 'PriceLists', component: () => import('@/views/Products/PriceLists.vue'), meta: sharedCommerceGate },
   { path: '/commerce/:accountId/price-lists/new', name: 'PriceListNew', component: () => import('@/views/Products/PriceListEditor.vue'), meta: sharedCommerceGate },
   { path: '/commerce/:accountId/price-lists/:priceListId', name: 'PriceListEdit', component: () => import('@/views/Products/PriceListEditor.vue'), meta: sharedCommerceGate },
@@ -284,6 +288,11 @@ const routes: RouteRecordRaw[] = [
       { path: 'policies/:handle', name: 'StorefrontPolicy', component: () => import('@/views/Storefront/StorefrontContent.vue'), meta: { contentKind: 'policy' } },
       { path: 'collections/:handle', name: 'StorefrontCollection', component: () => import('@/views/Storefront/StorefrontCollection.vue') },
       { path: 'products/:handle', name: 'StorefrontProduct', component: () => import('@/views/Storefront/StorefrontProduct.vue') },
+      // The shopper's account: My subscriptions (signed in as the demo shopper).
+      { path: 'account', redirect: (to) => ({ name: 'StorefrontSubscriptions', params: to.params }) },
+      { path: 'account/subscriptions', name: 'StorefrontSubscriptions', component: () => import('@/views/Storefront/StorefrontSubscriptions.vue') },
+      { path: 'account/subscriptions/:subscriptionId', name: 'StorefrontSubscriptionDetail', component: () => import('@/views/Storefront/StorefrontSubscriptionDetail.vue') },
+      { path: 'account/orders', name: 'StorefrontOrders', component: () => import('@/views/Storefront/StorefrontOrders.vue') },
       { path: 'cart-page', name: 'StorefrontCart', component: () => import('@/views/Storefront/StorefrontCart.vue') },
       // Takes the payment through the store's Maropay setup; query: buy/qty (express buy-now), express, session.
       { path: 'checkout', name: 'StorefrontCheckout', component: () => import('@/views/Storefront/StorefrontCheckout.vue'), meta: { minimalChrome: true } },

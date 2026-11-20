@@ -18,6 +18,8 @@ import { useCopilotStore } from '@/stores/useCopilot'
 import { useCatalogCopilotStore, type CatalogApplyPayload } from '@/stores/useCatalogCopilot'
 import type { CatalogField } from '@/composables/catalogCopilotConfig'
 import type { ProductSnapshot } from '@/composables/useCatalogGenerator'
+import ProductSubscriptionCard, { type SubscriptionDraft } from '@/components/sellingPlans/ProductSubscriptionCard.vue'
+import { useSellingPlansStore } from '@/stores/useSellingPlans'
 
 /**
  * Product editor — the single-page edit surface for an existing product
@@ -27,6 +29,7 @@ import type { ProductSnapshot } from '@/composables/useCatalogGenerator'
 const store = useCommerceStore()
 const extras = useProductExtrasStore()
 const catalog = useCatalogCopilotStore()
+const sellingPlans = useSellingPlansStore()
 // The Da Vinci CTA collapses to its mark on phones (so Cancel and Save stay on one
 // row) and while the drawer it opens is already open.
 const { xs } = useDisplay()
@@ -68,6 +71,8 @@ const form = ref({
   publishStatus: 'Published' as PublishStatus,
   detail: emptyDetail(),
   seo: { title: '', metaDescription: '', urlHandle: '', ogTitle: '', ogDescription: '' },
+  // Subscribe and save (selling plans). Part of the form so dirty tracking covers it.
+  subscription: { planIds: [], purchaseOption: 'both', excludedVariantIds: [] } as SubscriptionDraft,
 })
 const snapshot = ref('')
 
@@ -89,11 +94,21 @@ function load() {
       urlHandle: extras.toHandle(p.name),
       ogTitle: '', ogDescription: '',
     },
+    subscription: subscriptionDraft(p.id),
   }
   snapshot.value = JSON.stringify(form.value)
 }
 load()
 watch(productId, load)
+
+function subscriptionDraft(id: number): SubscriptionDraft {
+  const a = sellingPlans.assignmentFor(id)
+  return {
+    planIds: [...(a?.planIds ?? [])],
+    purchaseOption: a?.purchaseOption ?? 'both',
+    excludedVariantIds: [...(a?.excludedVariantIds ?? [])],
+  }
+}
 
 /** Variant rows shown in the grid — real ones when the wizard built them, else a default row. */
 const variantRows = computed<ProductVariant[]>(() => {
@@ -147,6 +162,9 @@ async function save() {
     detail: { ...form.value.detail, seo: { ...form.value.seo } },
     components: p.components,
   })
+  // Plain copy: setAssignment structuredClones its input, which throws on a reactive proxy.
+  const sub = form.value.subscription
+  sellingPlans.setAssignment(p.id, { planIds: [...sub.planIds], purchaseOption: sub.purchaseOption, excludedVariantIds: [...sub.excludedVariantIds] })
   saving.value = false
   snapshot.value = JSON.stringify(form.value)
   trackSave(p.id, wasPublished)
@@ -410,6 +428,12 @@ function openVariantsWizard() {
             closable-chips
           />
         </v-card>
+
+        <ProductSubscriptionCard
+          v-model="form.subscription"
+          :variants="form.detail.variantsList"
+          :account-id="accountId"
+        />
 
         <v-card variant="flat" border rounded="lg" class="ped-card">
           <MpFormSection :heading-level="2" title="Attributes" description="Missing weight may affect the shipping rate at checkout." />

@@ -139,7 +139,11 @@ function seedThemes(): StoreTheme[] {
           },
           createSection('footer', { showSocial: false, columns: 3 }, 'neelam-home-footer'),
         ],
-        product: [],
+        product: [
+          createSection('header', { menuStyle: 'Centered' }, 'neelam-product-header'),
+          createSection('product-detail', {}, 'neelam-product-detail'),
+          createSection('footer', { showSocial: false, columns: 3 }, 'neelam-product-footer'),
+        ],
         collection: [],
         cart: [],
       },
@@ -153,7 +157,16 @@ function seedThemes(): StoreTheme[] {
       createdBy: 'Maropost',
       availableVersion: '1.4.0',
       styles: defaultThemeStyles(),
-      templates: { home: [], product: [], collection: [], cart: [] },
+      templates: {
+        home: [],
+        product: [
+          createSection('header', {}, 'lumos-product-header'),
+          createSection('product-detail', {}, 'lumos-product-detail'),
+          createSection('footer', {}, 'lumos-product-footer'),
+        ],
+        collection: [],
+        cart: [],
+      },
     },
   ]
 }
@@ -337,7 +350,10 @@ export const useStoreThemesStore = defineStore('storeThemes', () => {
     // Defense in depth: only block-accepting section kinds hold blocks (the UI
     // already hides the affordance elsewhere, but guard the store too).
     if (!getSectionDef(section.kind)?.acceptsBlocks) return undefined
-    if (!getBlockDef(kind)) return undefined
+    const def = getBlockDef(kind)
+    if (!def) return undefined
+    if (def.sections && !def.sections.includes(section.kind)) return undefined
+    if (def.unique && section.blocks?.some((b) => b.kind === kind)) return undefined
     const block = createBlock(kind)
     if (!section.blocks) section.blocks = []
     section.blocks.push(block)

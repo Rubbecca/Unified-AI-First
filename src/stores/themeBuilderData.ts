@@ -51,6 +51,10 @@ export interface ThemeBlockDef {
   title: string
   icon: string
   fields: ThemeSectionField[]
+  /** Section kinds this block can go in. Omit for any block-accepting section. */
+  sections?: string[]
+  /** At most one per section. */
+  unique?: boolean
 }
 
 export interface ThemeSection {
@@ -306,6 +310,8 @@ export const sectionCatalog: ThemeSectionDef[] = [
     description: 'Gallery, price, and buy box for the product template.',
     category: 'Commerce',
     unique: true,
+    // Takes the Purchase options (subscribe and save) block, and the generic ones.
+    acceptsBlocks: true,
     fields: [
       { key: 'galleryLayout', label: 'Gallery layout', type: 'select', options: ['Thumbnails', 'Stacked'] },
       { key: 'showReviews', label: 'Show reviews', type: 'toggle' },
@@ -387,6 +393,9 @@ export function createSection(
     // Spread clones — settings values are always flat primitives, so no
     // references are shared between sections or with the defaults map.
     settings: { ...(sectionDefaults[kind] ?? {}), ...overrides },
+    // Product detail ships with the Purchase options block: it renders only
+    // for products with an active subscription plan.
+    ...(kind === 'product-detail' ? { blocks: [createBlock('purchase-options', {}, id ? `${id}-purchase` : undefined)] } : {}),
   }
 }
 
@@ -437,6 +446,22 @@ export const blockCatalog: ThemeBlockDef[] = [
     ],
   },
   {
+    // Subscribe and save on the product page (useSellingPlans). Its settings are
+    // store-wide in the prototype: the builder writes them to blockSettings.
+    kind: 'purchase-options',
+    title: 'Purchase options',
+    icon: 'refresh-cw',
+    sections: ['product-detail'],
+    unique: true,
+    fields: [
+      { key: 'widgetStyle', label: 'Style', type: 'select', options: ['Cards', 'Radio buttons', 'Dropdown'] },
+      { key: 'defaultSelection', label: 'Default selection', type: 'select', options: [] },
+      { key: 'policyText', label: 'Policy text', type: 'text' },
+      { key: 'termsUrl', label: 'Subscription terms link', type: 'text' },
+      { key: 'showCardBadge', label: 'Show “Subscribe available” badge on product cards', type: 'toggle' },
+    ],
+  },
+  {
     kind: 'divider',
     title: 'Divider',
     icon: 'minus',
@@ -459,6 +484,7 @@ const blockDefaults: Record<string, Record<string, string | number | boolean>> =
   collection: { label: 'Collection', link: '/collections/all' },
   divider: {},
   spacer: { size: 32 },
+  'purchase-options': { widgetStyle: 'Cards', defaultSelection: 'one_time', policyText: 'Pause or cancel any time.', termsUrl: '/policies/subscription-terms', showCardBadge: false },
 }
 
 export function getBlockDef(kind: string): ThemeBlockDef | undefined {

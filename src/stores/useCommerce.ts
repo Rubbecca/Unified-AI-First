@@ -2,7 +2,8 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { useOnboardingStore } from '@/stores/useOnboarding'
 import { useMaropayStore } from '@/stores/useMaropay'
-import type { MaropayProvider, OrderPaymentStatusLabel } from '@/maropay/model'
+import type { CheckoutLineSubscription, MaropayProvider, OrderPaymentStatusLabel } from '@/maropay/model'
+import { DEMO_SHOPPER, SEED_SUBSCRIPTION_ORDERS } from '@/stores/useSellingPlans'
 
 const productNames = [
   'Nike Air Max 270 - Black/White', 'Patagonia Better Sweater Fleece Vest', 'Apple iPhone 15 Pro Case - Clear',
@@ -142,6 +143,8 @@ export interface Product {
   salesChannelNames: string[]
   /** Merchandising type used by the Products filter drawer. */
   productType: string
+  /** Free-form product tags (filterable, e.g. in the subscription plan product picker). */
+  tags?: string[]
   detail?: ProductDetail
   components?: KitComponent[]
 }
@@ -401,6 +404,8 @@ export interface OrderLineItem {
   status: string
   coupon: string | null
   discountPct: number
+  /** Subscribe and save: the subscription this line starts or renews. The price is already discounted. */
+  subscription?: CheckoutLineSubscription
 }
 
 export interface OrderTimelineEvent {
@@ -500,7 +505,7 @@ export interface CheckoutOrderInput {
   date: string
   channelId: string
   customer: { name: string; email: string }
-  lineItems: Array<{ product: string; sku: string; qty: number; price: string }>
+  lineItems: Array<{ product: string; sku: string; qty: number; price: string; subscription?: CheckoutLineSubscription }>
   shipping: string
   total: string
   currency: string
@@ -741,8 +746,121 @@ function buildPosOrders(): Order[] {
   })
 }
 
+/**
+ * Subscribe and save demo orders for the storefront's signed-in shopper
+ * (useSellingPlans DEMO_SHOPPER): the first order that started two
+ * subscriptions beside a one-time item, and a recurring order. Their lines
+ * carry the subscription record, so Orders and My subscriptions link up.
+ */
+function buildSubscriptionOrders(): Order[] {
+  const [first = '', last = ''] = DEMO_SHOPPER.name.split(' ')
+  const [line1 = '', city = '', regionZip = ''] = DEMO_SHOPPER.addresses[0]!.split(', ')
+  const [region = '', postalCode = ''] = regionZip.split(' ')
+  const address: OrderAddress = { name: DEMO_SHOPPER.name, line1, city, region, postalCode, country: 'United States' }
+  return SEED_SUBSCRIPTION_ORDERS.map((o): Order => {
+    const subtotal = o.lines.reduce((n, l) => n + parseFloat(l.price) * l.qty, 0)
+    const shipped = o.status === 'Completed'
+    const subLines = o.lines.filter((l) => l.subscription)
+    const startsSubs = subLines.some((l) => l.subscription!.sequence === 1)
+    const timeline: OrderTimelineEvent[] = [
+      { id: 1, kind: 'event', text: startsSubs ? 'Order placed via Online Store checkout' : `Recurring order created by subscription ${subLines.map((l) => l.subscription!.subscriptionId).join(', ')}`, date: o.date },
+      { id: 2, kind: 'event', text: `Payment of $${subtotal.toFixed(2)} captured (${DEMO_SHOPPER.paymentMethod})`, date: o.date },
+    ]
+    for (const l of subLines) {
+      const sub = l.subscription!
+      timeline.push({ id: timeline.length + 1, kind: 'event', text: sub.sequence === 1 ? `Subscription ${sub.subscriptionId} started: ${sub.productName}, ${sub.planLabel}` : `Delivery ${sub.sequence} of subscription ${sub.subscriptionId}`, date: o.date })
+    }
+    if (shipped) timeline.push({ id: timeline.length + 1, kind: 'event', text: `Shipped via UPS — tracking ${o.tracking}`, date: o.date })
+    return {
+      id: o.id,
+      orderNumber: o.orderNumber,
+      customer: { name: DEMO_SHOPPER.name, email: DEMO_SHOPPER.email, avatar: `${first[0] ?? ''}${last[0] ?? ''}` },
+      city: `${city}, ${region}`,
+      itemCount: o.lines.reduce((n, l) => n + l.qty, 0),
+      subtotal: subtotal.toFixed(2),
+      shipping: '0.00',
+      total: subtotal.toFixed(2),
+      status: o.status,
+      fulfillmentStatus: shipped ? 'Shipped' : 'Ready For Fulfillment',
+      paymentStatus: 'Paid',
+      paymentMethod: DEMO_SHOPPER.paymentMethod,
+      paymentReference: `pay_sub_${o.id}`,
+      paymentCapturedAt: o.date,
+      trackingNumber: shipped ? o.tracking : null,
+      courier: shipped ? 'UPS' : null,
+      date: o.date,
+      lineItems: o.lines.map((l): OrderLineItem => ({
+        product: l.product, sku: l.sku, qty: l.qty, price: l.price,
+        status: shipped ? 'Shipped' : 'Processing', coupon: null, discountPct: 0,
+        ...(l.subscription ? { subscription: { ...l.subscription } } : {}),
+      })),
+      notes: null,
+      tags: ['Subscription'],
+      salesChannel: 'Online Store',
+      currency: 'USD',
+      region,
+      country: 'United States',
+      phone: '+1 (617) 555-0142',
+      shippingAddress: address,
+      billingAddress: { ...address },
+      fulfillmentStage: shipped ? 'Shipped' : 'Carrier',
+      fulfilledFromLocation: WAREHOUSE_LOCATIONS[0]!,
+      timeline,
+      channelType: 'web_store',
+      channelId: 'neelam-store',
+    }
+  })
+}
+
+/**
+ * Replenishment products for the subscribe-and-save prototype (selling plans,
+ * src/stores/useSellingPlans.ts). Appended after the generated catalogue with
+ * their own id range, so the generated products and orders keep their indexes.
+ */
+function supplementDetail(description: string, variants: { title: string; price: string }[] = []): ProductDetail {
+  return {
+    subtitle: '', url: '', description, hasVariants: variants.length > 0,
+    options: variants.length ? [{ name: 'Size', values: variants.map((v) => v.title) }] : [],
+    variantsList: variants.map((v, i) => ({
+      id: i + 1, title: v.title, sku: '', manageInventory: true, allowBackorder: false, costPrice: '', price: v.price,
+      stock: { Warehouse: 120 },
+    })),
+    taxCategory: 'Standard', material: '', brand: 'Northleaf Nutrition', tag: 'supplements', collection: 'Supplements',
+    categories: ['Beauty & Health'], width: '', length: '', height: '', weight: '0.3', midCode: '', hsCode: '',
+    countryOfOrigin: 'Sweden', discountable: true, salesChannels: ['Online Store'],
+  }
+}
+
+function supplement(id: number, name: string, price: string, description: string, opts: { variants?: { title: string; price: string }[]; inventory?: number; draft?: boolean } = {}): Product {
+  const inventory = opts.inventory ?? 240
+  return {
+    id, name, sku: `NL-${id}`, price, compareAtPrice: '', inventory,
+    category: 'Beauty & Health', status: stockStatus(inventory), vendor: 'Northleaf Nutrition', images: 1,
+    variants: opts.variants?.length ?? 1, type: 'product', publishStatus: opts.draft ? 'Draft' : 'Published',
+    collections: ['Supplements', 'Beauty & Health'], salesChannelNames: ['Online Store'], productType: 'Physical',
+    tags: ['Consumable', 'Replenishment'],
+    detail: supplementDetail(description, opts.variants),
+  }
+}
+
+/** Deterministic seed tags for the generated catalogue. */
+const PRODUCT_TAGS: string[][] = [['Bestseller'], ['New arrival'], ['Gift idea', 'Bestseller'], [], ['Eco'], ['Consumable']]
+
+const SUBSCRIPTION_PRODUCTS: Product[] = [
+  supplement(5001, 'Daily Magnesium Complex', '29.00', 'Three forms of magnesium for sleep, muscles and recovery. 60 capsules, one month.'),
+  supplement(5002, 'Omega-3 Fish Oil', '34.00', 'High-strength EPA and DHA from wild fish, tested for purity.', {
+    variants: [{ title: '60 capsules', price: '34.00' }, { title: '120 capsules', price: '59.00' }],
+  }),
+  supplement(5003, 'Vitamin D3 + K2 Drops', '24.00', 'Daily vitamin D3 with K2 in an olive oil base. One bottle lasts two months.'),
+  supplement(5004, 'Collagen Peptides Powder', '45.00', 'Grass-fed collagen types I and III. Mixes into coffee or smoothies.', {
+    variants: [{ title: 'Unflavoured', price: '45.00' }, { title: 'Vanilla', price: '48.00' }],
+  }),
+  supplement(5005, 'Probiotic 30 Billion', '39.00', 'Ten strains, 30 billion CFU, delayed-release capsules.', { inventory: 0 }),
+  supplement(5006, 'Green Superfood Blend', '42.00', 'Retired blend of greens, algae and grasses.', { draft: true }),
+]
+
 export const useCommerceStore = defineStore('commerce', () => {
-  const products = ref<Product[]>(productNames.map((name, i) => {
+  const products = ref<Product[]>(productNames.map((name, i): Product => {
     const inv = i < 3 ? 0 : Math.floor(Math.random() * 500) + 5
     // Deterministic, so the storefront's product pages, cart and orders agree across reloads.
     const price = (15 + ((i * 7919) % 45000) / 100).toFixed(2)
@@ -763,8 +881,9 @@ export const useCommerceStore = defineStore('commerce', () => {
       collections: i % 3 === 0 ? [categories[i % categories.length]!] : [categories[i % categories.length]!, categories[(i + 1) % categories.length]!],
       salesChannelNames: i % 4 === 0 ? [] : ['Online Store'],
       productType: PRODUCT_TYPES[i % PRODUCT_TYPES.length]!,
+      tags: PRODUCT_TAGS[i % PRODUCT_TAGS.length]!,
     }
-  }))
+  }).concat(SUBSCRIPTION_PRODUCTS))
 
   // ── Product CRUD (mock-persistent) ───────────────────────────────
   function nextProductId(): number {
@@ -1056,7 +1175,7 @@ export const useCommerceStore = defineStore('commerce', () => {
       timeline,
       ...channelIdentity(webChannelFor(i)),
     }
-  }).concat(buildPosOrders()))
+  }).concat(buildPosOrders(), buildSubscriptionOrders()))
 
   // Service desk customers (useTickets seed) own a few of the generated web
   // orders, so a ticket's Customer orders panel opens real orders. Only the
@@ -1327,7 +1446,7 @@ export const useCommerceStore = defineStore('commerce', () => {
       date: input.date,
       lineItems: input.lineItems.map((li): OrderLineItem => ({ ...li, status: 'Processing', coupon: null, discountPct: 0 })),
       notes: null,
-      tags: [],
+      tags: input.lineItems.some((li) => li.subscription) ? ['Subscription'] : [],
       salesChannel: 'Online Store',
       currency: input.currency,
       region: address.region || '—',

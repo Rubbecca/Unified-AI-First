@@ -1,3 +1,22 @@
+<script lang="ts">
+/**
+ * What the Purchase options (subscribe and save) block shows in the preview, for
+ * the product the merchant picked. `options` empty = that product has no active
+ * plan, so the block shows a hint instead.
+ */
+export interface PurchasePreview {
+  productName: string
+  price: string
+  /** Block style: bordered cards, a plain radio list, or one dropdown. */
+  style: 'cards' | 'radio' | 'dropdown'
+  /** Every choice, all visible: one-time, then each plan option. `group` heads a plan's first option. */
+  options: { label: string; price: string; selected: boolean; group?: string; dropdownLabel?: string }[]
+  frequency: string | null
+  policyText: string
+  termsLink: boolean
+}
+</script>
+
 <script setup lang="ts">
 import { computed } from 'vue'
 import { GENERATION_STAGES } from '@/composables/useThemeGenerator'
@@ -26,6 +45,8 @@ const props = withDefaults(defineProps<{
   menu?: string[]
   /** A Da Vinci generation in flight — a placeholder band shows where the section will land. */
   generating?: { prompt: string; stage: number } | null
+  /** The Purchase options block's preview product and options (product template). */
+  purchasePreview?: PurchasePreview | null
 }>(), {
   sections: undefined,
   styles: undefined,
@@ -38,6 +59,7 @@ const props = withDefaults(defineProps<{
   brand: 'ATLAS',
   menu: () => ['New', 'Women', 'Men', 'Sale'],
   generating: null,
+  purchasePreview: null,
 })
 
 const emit = defineEmits<{
@@ -45,6 +67,15 @@ const emit = defineEmits<{
   selectBlock: [sectionId: string, blockId: string]
   hover: [id: string | null]
 }>()
+
+const selectedOption = computed(() => props.purchasePreview?.options.find((o) => o.selected) ?? props.purchasePreview?.options[0])
+
+/** Purchase options only renders for a subscription product (kept while selected, so it can be edited). */
+function visibleBlocks(section: ThemeSection): ThemeBlock[] {
+  return (section.blocks ?? []).filter((b) => b.kind !== 'purchase-options'
+    || !!props.purchasePreview?.options.length
+    || b.id === props.selectedBlockId)
+}
 
 const visibleSections = computed(() => props.sections?.filter((section) => !section.hidden) ?? [])
 
@@ -132,7 +163,12 @@ function blockNum(block: ThemeBlock, key: string, fallback: number): number {
         </div>
         <div
           class="sf-section"
-          :class="{ 'sf-section--selected': section.id === selectedId, 'sf-section--new': pendingSet.has(section.id) }"
+          :class="{
+            'sf-section--selected': section.id === selectedId,
+            'sf-section--new': pendingSet.has(section.id),
+            'sf-section--pdp': section.kind === 'product-detail',
+            'sf-section--pdp-stacked': section.kind === 'product-detail' && section.settings.galleryLayout === 'Stacked',
+          }"
           :data-label="section.label"
           @click="onSelect(section)"
           @mouseenter="onHover(section.id)"
@@ -231,11 +267,12 @@ function blockNum(block: ThemeBlock, key: string, fallback: number): number {
               </span>
             </div>
             <div class="sf-pdp__info">
-              <strong class="sf-heading">Ridgeline Parka</strong>
-              <em>$248.00</em>
+              <strong class="sf-heading">{{ purchasePreview ? purchasePreview.productName : 'Ridgeline Parka' }}</strong>
+              <em>{{ purchasePreview ? purchasePreview.price : '$248.00' }}</em>
               <span v-if="flag(section, 'showReviews')" class="sf-pdp__reviews">★★★★★ · 128 reviews</span>
-              <span class="sf-btn">Add to cart</span>
             </div>
+            <!-- Sits after the blocks (Purchase options) in the buy box: see .sf-section--pdp. -->
+            <span class="sf-btn sf-pdp__buy">Add to cart</span>
           </div>
 
           <div v-else-if="section.kind === 'cart-summary'" class="sf-cart">
@@ -274,14 +311,14 @@ function blockNum(block: ThemeBlock, key: string, fallback: number): number {
 
           <!-- Blocks region: additive, only when the section has blocks -->
           <div
-            v-if="section.blocks?.length"
+            v-if="visibleBlocks(section).length"
             class="sf-blocks"
             :class="{ 'sf-blocks--grid': section.kind === 'collection-grid' }"
             :style="section.kind === 'collection-grid' ? { '--sf-cols': num(section, 'columns', 3) } : undefined"
           >
             <component
               :is="interactive ? 'button' : 'div'"
-              v-for="block in section.blocks"
+              v-for="block in visibleBlocks(section)"
               :key="block.id"
               class="sf-block"
               :class="{
@@ -311,6 +348,34 @@ function blockNum(block: ThemeBlock, key: string, fallback: number): number {
               />
               <span v-else-if="block.kind === 'collection'" class="sf-block__collection">
                 {{ blockText(block, 'label', 'Collection') }}
+              </span>
+              <span v-else-if="block.kind === 'purchase-options'" class="sf-block__purchase">
+                <template v-if="purchasePreview?.options.length">
+                  <span v-if="purchasePreview.style === 'dropdown'" class="sf-block__po-select">
+                    <span class="sf-block__po-label">{{ selectedOption?.dropdownLabel ?? selectedOption?.label }}</span>
+                    <em>{{ selectedOption?.price }}</em>
+                    <span aria-hidden="true">▾</span>
+                  </span>
+                  <template v-else>
+                  <template v-for="option in purchasePreview.options" :key="option.label">
+                    <span v-if="option.group" class="sf-block__po-group">{{ option.group }}</span>
+                    <span
+                      class="sf-block__po"
+                      :class="{ 'sf-block__po--on': option.selected, 'sf-block__po--plain': purchasePreview.style === 'radio' }"
+                    >
+                      <span class="sf-block__po-dot" />
+                      <span class="sf-block__po-label">{{ option.label }}</span>
+                      <em>{{ option.price }}</em>
+                    </span>
+                  </template>
+                  </template>
+                  <span v-if="purchasePreview.frequency" class="sf-block__po-freq">{{ purchasePreview.frequency }} ▾</span>
+                  <span v-if="purchasePreview.policyText || purchasePreview.termsLink" class="sf-block__po-policy">
+                    {{ purchasePreview.policyText }}
+                    <u v-if="purchasePreview.termsLink">Subscription terms</u>
+                  </span>
+                </template>
+                <span v-else class="sf-block__po-hint">This product has no subscription plan. Shoppers won&apos;t see this block</span>
               </span>
               <span v-else-if="block.kind === 'divider'" class="sf-block__divider" />
               <span
@@ -721,6 +786,105 @@ function blockNum(block: ThemeBlock, key: string, fallback: number): number {
   pointer-events: none;
 }
 
+/* Purchase options (subscribe and save) */
+.sf-block__purchase {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+
+.sf-block__po {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #d6d6d6;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.sf-block__po--plain {
+  padding: 4px 0;
+  border: 0;
+}
+
+.sf-block__po-group {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.sf-block__po-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #d6d6d6;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.sf-block__po-select em {
+  font-style: normal;
+  font-weight: 600;
+}
+
+.sf-block__po--on {
+  border-color: currentColor;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.sf-block__po-dot {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.sf-block__po--plain.sf-block__po--on {
+  box-shadow: none;
+}
+
+.sf-block__po--on .sf-block__po-dot {
+  background: currentColor;
+  box-shadow: inset 0 0 0 2px #ffffff;
+}
+
+.sf-block__po-label {
+  flex: 1;
+}
+
+.sf-block__po em {
+  font-style: normal;
+  font-weight: 600;
+}
+
+.sf-block__po-freq {
+  align-self: flex-start;
+  margin-left: 18px;
+  padding: 4px 8px;
+  border: 1px solid #d6d6d6;
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+.sf-block__po-policy {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.sf-block__po-hint {
+  display: block;
+  padding: 10px;
+  border: 1px dashed #b6b6b6;
+  border-radius: 6px;
+  font-size: 12px;
+  text-align: center;
+  opacity: 0.8;
+}
+
 /* ── Blocks region (nested block mocks inside a section) ─────────── */
 .sf-blocks {
   display: flex;
@@ -1076,6 +1240,75 @@ function blockNum(block: ThemeBlock, key: string, fallback: number): number {
 
 .sf-pdp--stacked {
   grid-template-columns: 1fr;
+}
+
+/* Product detail lays out gallery | buy box, and its blocks (Purchase options)
+   sit in the buy box between the price and Add to cart, as on the live PDP. */
+.sf-section--pdp {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr;
+  column-gap: 12px;
+  align-content: start;
+  padding: 20px 16px;
+}
+
+.sf-section--pdp .sf-pdp {
+  display: contents;
+}
+
+.sf-section--pdp .sf-pdp__gallery {
+  grid-column: 1;
+  grid-row: 1 / span 3;
+}
+
+.sf-section--pdp .sf-pdp__info {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.sf-section--pdp .sf-blocks {
+  grid-column: 2;
+  grid-row: 2;
+  padding: 12px 0 0;
+}
+
+.sf-section--pdp .sf-pdp__buy {
+  grid-column: 2;
+  grid-row: 3;
+  align-self: start;
+  justify-self: start;
+  margin-top: 12px;
+}
+
+.sf-section--pdp-stacked,
+.sf-preview--mobile .sf-section--pdp {
+  grid-template-columns: 1fr;
+  grid-template-rows: none;
+}
+
+.sf-section--pdp-stacked .sf-pdp__gallery,
+.sf-preview--mobile .sf-section--pdp .sf-pdp__gallery {
+  grid-row: 1;
+}
+
+.sf-section--pdp-stacked .sf-pdp__info,
+.sf-preview--mobile .sf-section--pdp .sf-pdp__info {
+  grid-column: 1;
+  grid-row: 2;
+  margin-top: 12px;
+}
+
+.sf-section--pdp-stacked .sf-blocks,
+.sf-preview--mobile .sf-section--pdp .sf-blocks {
+  grid-column: 1;
+  grid-row: 3;
+}
+
+.sf-section--pdp-stacked .sf-pdp__buy,
+.sf-preview--mobile .sf-section--pdp .sf-pdp__buy {
+  grid-column: 1;
+  grid-row: 4;
 }
 
 .sf-pdp__gallery {

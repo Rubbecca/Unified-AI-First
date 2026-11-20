@@ -2,15 +2,20 @@
 import { computed, inject } from 'vue'
 import { formatMoney } from '@/maropay/money'
 import type { Product } from '@/stores/useCommerce'
+import { useSellingPlansStore } from '@/stores/useSellingPlans'
 import StorefrontAnchor from './StorefrontAnchor.vue'
 import { STOREFRONT } from './storefrontContext'
 import { CATEGORY_ICONS, inStock, priceOf, productHandle } from './storefrontCatalog'
 
-// A product in a grid (home, collections, "You may also like").
+// A product in a grid (home, collections, "You may also like"). The
+// "Subscribe available" badge is the Purchase options block's card setting
+// (off by default). Cards have no quick add, so nothing here adds to the cart.
 
 const props = defineProps<{ product: Product }>()
 const storefront = inject(STOREFRONT)!
 const price = computed(() => formatMoney(priceOf(props.product, storefront.currency.value)))
+const sellingPlans = useSellingPlansStore()
+const subscribable = computed(() => sellingPlans.blockSettings.showCardBadge && sellingPlans.hasActivePlan(props.product.id))
 </script>
 
 <template>
@@ -18,6 +23,7 @@ const price = computed(() => formatMoney(priceOf(props.product, storefront.curre
     <span class="sf-card__media" aria-hidden="true">
       <v-icon size="44">{{ CATEGORY_ICONS[product.category] ?? 'package' }}</v-icon>
       <span v-if="!inStock(product)" class="sf-card__tag">Sold out</span>
+      <span v-else-if="subscribable" class="sf-card__tag sf-card__tag--sub">Subscribe available</span>
     </span>
     <span class="sf-card__name">{{ product.name }}</span>
     <span class="sf-card__price">{{ price }}</span>
@@ -37,7 +43,13 @@ const price = computed(() => formatMoney(priceOf(props.product, storefront.curre
   text-decoration: none !important;
 }
 
-.sf-card:hover .sf-card__name {
+.sf-card:hover .sf-card__tag--sub {
+  background: var(--sf-bg, #ffffff);
+  color: var(--sf-text, #121011);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.sf-card__name {
   text-decoration: underline;
 }
 
@@ -64,6 +76,12 @@ const price = computed(() => formatMoney(priceOf(props.product, storefront.curre
   color: #ffffff;
   font-size: 12px;
   font-weight: 600;
+}
+
+.sf-card__tag--sub {
+  background: var(--sf-bg, #ffffff);
+  color: var(--sf-text, #121011);
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 .sf-card__name {

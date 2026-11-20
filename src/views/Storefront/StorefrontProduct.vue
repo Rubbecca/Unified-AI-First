@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { formatMoney } from '@/maropay/money'
+import { formatMoney, money, parseDecimal, zero } from '@/maropay/money'
 import { useCommerceStore } from '@/stores/useCommerce'
+import type { ProductVariant } from '@/stores/useCommerce'
+import { MAX_PLANS_PER_PRODUCT, discountedMoney, frequencyLabel, track, useSellingPlansStore } from '@/stores/useSellingPlans'
 import { toHandle } from '@/stores/useProductExtras'
 import { MAX_QTY, useStorefrontCartStore } from '@/stores/useStorefrontCart'
 import StorefrontAnchor from './StorefrontAnchor.vue'
@@ -10,8 +12,10 @@ import StorefrontExpressButtons from './StorefrontExpressButtons.vue'
 import StorefrontNotFound from './StorefrontNotFound.vue'
 import StorefrontPayMark from './StorefrontPayMark.vue'
 import StorefrontProductCard from './StorefrontProductCard.vue'
+import StorefrontPurchaseOptions from './StorefrontPurchaseOptions.vue'
+import type { SubscriptionChoice } from './StorefrontPurchaseOptions.vue'
 import { STOREFRONT } from './storefrontContext'
-import { CATEGORY_ICONS, inStock, priceOf, productFromHandle, relatedProducts } from './storefrontCatalog'
+import { CATEGORY_ICONS, inStock, productFromHandle, relatedProducts } from './storefrontCatalog'
 
 // A product page (/products/:handle). Everything below the price follows the
 // store's payment setup in Store › Payments: instalment lines for approved buy
@@ -22,10 +26,37 @@ const router = useRouter()
 const storefront = inject(STOREFRONT)!
 const commerce = useCommerceStore()
 const cart = useStorefrontCartStore()
+const sellingPlans = useSellingPlansStore()
 
 const product = computed(() => productFromHandle(commerce.products, String(route.params.handle ?? '')))
 const channelId = computed(() => storefront.channel.value.id)
-const unit = computed(() => (product.value ? priceOf(product.value, storefront.currency.value) : null))
+const currency = computed(() => storefront.currency.value)
+
+// ── Variants ─────────────────────────────────────────────────────────
+// A simple picker for products with variants; the variant sets the price and
+// whether the product's subscription plans apply (a variant can be excluded).
+const variants = computed<ProductVariant[]>(() => (product.value?.detail?.hasVariants ? product.value.detail.variantsList : []))
+const optionName = computed(() => product.value?.detail?.options[0]?.name || 'Option')
+const variantId = ref<number | undefined>(undefined)
+watch(variants, (list) => { variantId.value = list[0]?.id }, { immediate: true })
+const variant = computed(() => variants.value.find((v) => v.id === variantId.value))
+/** One-time unit price as a decimal string: the variant's, else the product's. */
+const unitPrice = computed(() => variant.value?.price || product.value?.price || '0')
+
+// ── Subscribe and save ───────────────────────────────────────────────
+const plans = computed(() => (product.value ? sellingPlans.activePlansFor(product.value.id, variantId.value).slice(0, MAX_PLANS_PER_PRODUCT) : []))
+const subscriptionOnly = computed(() => !!product.value && sellingPlans.purchaseOptionFor(product.value.id) === 'subscription_only')
+const choice = ref<SubscriptionChoice | null>(null)
+watch(plans, (list) => { if (!list.length) choice.value = null })
+
+const oneTimeUnit = computed(() => parseDecimal(unitPrice.value, currency.value) ?? zero(currency.value))
+/** The price the shopper pays per item for the selected option. */
+const unit = computed(() => (product.value
+  ? choice.value ? discountedMoney(unitPrice.value, choice.value.option.discountPct, currency.value) : oneTimeUnit.value
+  : null))
+const saving = computed(() => (choice.value && unit.value && unit.value.amount < oneTimeUnit.value.amount
+  ? money(oneTimeUnit.value.amount - unit.value.amount, currency.value)
+  : null))
 // Instalments are quoted on one item, as stores do.
 const offer = computed(() => (unit.value ? storefront.offerFor(unit.value) : null))
 const collection = computed(() => product.value?.collections[0] ?? null)
@@ -50,14 +81,25 @@ watch(qty, (value) => {
 
 function addToCart(): void {
   if (!product.value || !available.value) return
-  cart.add(channelId.value, product.value, qty.value)
+  const sub = choice.value ? sellingPlans.lineData(choice.value.plan, choice.value.option, unitPrice.value) : undefined
+  cart.add(channelId.value, product.value, qty.value, { variant: variant.value, subscription: sub })
+  track('product_added_to_cart', {
+    product_id: product.value.id,
+    variant_id: variant.value?.id ?? null,
+    quantity: qty.value,
+    price: sub?.unitPriceAfter ?? unitPrice.value,
+    purchase_type: sub ? 'subscription' : 'one_time',
+    plan_id: sub?.planId ?? null,
+    frequency: sub ? frequencyLabel(sub.frequency) : null,
+    discount_pct: sub?.discountPct ?? 0,
+  })
   added.value = true
 }
 
-/** Express buys just this item, without touching the cart. */
+/** Express buys just this item (one-time), without touching the cart. */
 function buyNow(methodId: string): void {
   if (!product.value) return
-  void router.push({ path: storefront.link('/checkout'), query: { buy: String(product.value.id), qty: String(qty.value), express: methodId } })
+  void router.push({ path: storefront.link('/checkout'), query: { buy: String(product.value.id), qty: String(qty.value), ...(variantId.value !== undefined ? { variant: String(variantId.value) } : {}), express: methodId } })
 }
 </script>
 
@@ -82,7 +124,13 @@ function buyNow(methodId: string): void {
       <div class="sf-pdp__info">
         <p class="sf-pdp__vendor">{{ product.vendor }}</p>
         <h1 class="sf-pdp__title sf-heading-font">{{ product.name }}</h1>
-        <p class="sf-pdp__price">{{ formatMoney(unit) }}</p>
+        <p class="sf-pdp__price" aria-live="polite">
+          <span>{{ formatMoney(unit) }}</span>
+          <template v-if="saving">
+            <s class="sf-pdp__was"><span class="d-sr-only">Was </span>{{ formatMoney(oneTimeUnit) }}</s>
+            <span class="sf-pdp__save">Save {{ formatMoney(saving) }}</span>
+          </template>
+        </p>
 
         <p v-if="offer.payIn4.labels.length" class="sf-pdp__instalments">
           <span>or 4 interest-free payments of <strong>{{ formatMoney(offer.payIn4.amount) }}</strong> with</span>
@@ -100,6 +148,27 @@ function buyNow(methodId: string): void {
           <span class="sf-pdp__dot" aria-hidden="true" />
           {{ available ? 'In stock, ready to ship' : 'Sold out' }}
         </p>
+
+        <fieldset v-if="variants.length" class="sf-pdp__variants">
+          <legend class="sf-pdp__variants-legend">{{ optionName }}</legend>
+          <div class="sf-pdp__variant-list">
+            <label v-for="v in variants" :key="v.id" class="sf-pdp__variant" :class="{ 'is-selected': v.id === variantId }">
+              <input v-model="variantId" type="radio" name="sf-pdp-variant" :value="v.id">
+              <span>{{ v.title }}</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <StorefrontPurchaseOptions
+          v-if="plans.length"
+          v-model="choice"
+          :product-id="product.id"
+          :variant-id="variantId"
+          :plans="plans"
+          :subscription-only="subscriptionOnly"
+          :price="unitPrice"
+          :currency="currency"
+        />
 
         <div class="sf-pdp__buy">
           <div class="sf-qty" role="group" :aria-label="`Quantity of ${product.name}`">
@@ -121,7 +190,8 @@ function buyNow(methodId: string): void {
           <StorefrontAnchor href="/cart-page">View cart ({{ cart.count(channelId) }})</StorefrontAnchor>
         </p>
 
-        <div v-if="offer.express.length && available" class="sf-pdp__express">
+        <!-- Express "buy now" is one-time only: hidden while a subscription is selected. -->
+        <div v-if="offer.express.length && available && !choice" class="sf-pdp__express">
           <p class="sf-or">or buy now with</p>
           <StorefrontExpressButtons :methods="offer.express" @pick="buyNow" />
         </div>
@@ -205,8 +275,76 @@ function buyNow(methodId: string): void {
 }
 
 .sf-pdp__price {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
   font-size: 24px;
   font-weight: 600;
+}
+
+.sf-pdp__was {
+  font-size: 16px;
+  font-weight: 400;
+  color: var(--sf-muted, #5f5f5f);
+}
+
+.sf-pdp__save {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e3f2e6;
+  color: #1b5e20;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sf-pdp__variants {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sf-pdp__variants-legend {
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sf-pdp__variant-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sf-pdp__variant {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--sf-input-border, #c9c9c9);
+  border-radius: 999px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.sf-pdp__variant input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sf-pdp__variant.is-selected {
+  border-color: var(--sf-brand, #121011);
+  box-shadow: inset 0 0 0 1px var(--sf-brand, #121011);
+  font-weight: 600;
+}
+
+.sf-pdp__variant:has(input:focus-visible) {
+  outline: 2px solid var(--sf-accent, #2563eb);
+  outline-offset: 2px;
 }
 
 .sf-pdp__instalments {

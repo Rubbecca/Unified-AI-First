@@ -5,6 +5,8 @@ import { formatMoney, moneyParts } from '@/maropay/money'
 import type { CheckoutSession, Payment } from '@/maropay/model'
 import { isManualKind } from '@/maropay/providers'
 import { paidWithText, shopperReference } from '@/maropay/storefront'
+import { deliveredLabel, formatDate } from '@/stores/useSellingPlans'
+import type { ShopperSubscription } from '@/stores/useSellingPlans'
 import StorefrontAnchor from './StorefrontAnchor.vue'
 
 // The order's receipt, the moment the payment goes through: a till slip — the
@@ -21,6 +23,10 @@ const props = defineProps<{
   instructions: string | null
   storeName: string
   homeHref: string
+  /** Subscriptions this order started (subscribe and save). */
+  subscriptions?: ShopperSubscription[]
+  /** A guest who ticked Create an account: the email the set-password link goes to. */
+  accountCreatedFor?: string | null
 }>()
 
 const router = useRouter()
@@ -56,7 +62,8 @@ const cancelled = ref(false)
 let timer: ReturnType<typeof setInterval> | null = null
 const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 const seenKey = computed(() => `sf-receipt-seen-${props.session.id}`)
-const countdownOn = computed(() => paid.value && !reducedMotion && !cancelled.value)
+// No countdown when the order started subscriptions: the shopper has a next step to read.
+const countdownOn = computed(() => paid.value && !reducedMotion && !cancelled.value && !props.subscriptions?.length)
 
 function goHome(): void {
   stop()
@@ -123,6 +130,19 @@ defineExpose({ focus: () => heading.value?.focus() })
         <div><dt>Date</dt><dd>{{ when }}</dd></div>
         <div><dt>Reference</dt><dd class="sf-receipt__ref">{{ reference }}</dd></div>
       </dl>
+
+      <div v-if="subscriptions?.length" class="sf-receipt__instructions sf-receipt__subs">
+        <h2 class="sf-receipt__instructions-title">{{ subscriptions.length === 1 ? 'Your subscription has started' : 'Your subscriptions have started' }}</h2>
+        <ul>
+          <li v-for="sub in subscriptions" :key="sub.id">
+            <strong>{{ sub.productName }}<template v-if="sub.variantTitle"> ({{ sub.variantTitle }})</template></strong>
+            <span class="sf-muted">{{ sub.planLabel }} · {{ deliveredLabel(sub.frequency) }} · next order {{ formatDate(sub.nextOrderDate) }}</span>
+            <StorefrontAnchor v-if="!accountCreatedFor" :href="`/account/subscriptions/${sub.id}`" class="sf-receipt__link">Manage this subscription</StorefrontAnchor>
+          </li>
+        </ul>
+        <p v-if="accountCreatedFor">We’ve created your account. Check {{ accountCreatedFor }} for a link to set your password, then manage your subscriptions from My account.</p>
+        <p v-else>Skip, pause or cancel any time in <StorefrontAnchor href="/account/subscriptions" class="sf-receipt__link">My subscriptions</StorefrontAnchor>.</p>
+      </div>
 
       <div v-if="manual && instructions" class="sf-receipt__instructions">
         <h2 class="sf-receipt__instructions-title">How to pay</h2>
@@ -331,6 +351,25 @@ defineExpose({ focus: () => heading.value?.focus() })
 
 .sf-receipt__instructions p:last-child {
   margin-bottom: 0;
+}
+
+.sf-receipt__subs ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.sf-receipt__subs li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sf-receipt__link {
+  text-decoration: underline !important;
 }
 
 .sf-receipt__instructions-title {

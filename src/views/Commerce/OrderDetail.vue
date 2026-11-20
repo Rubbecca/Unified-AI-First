@@ -11,6 +11,7 @@ import MpConfirmDialog from '@/components/MpConfirmDialog.vue'
 import MpErrorState from '@/components/MpErrorState.vue'
 import MpFormGrid from '@/components/MpFormGrid.vue'
 import MpAlert from '@/components/MpAlert.vue'
+import MpTagChip from '@/components/MpTagChip.vue'
 import MaropayRefundDrawer from '@/components/maropay/MaropayRefundDrawer.vue'
 import { formatMoneyParts } from '@/utils/formatMoneyParts'
 import { useToast } from '@/composables/useToast'
@@ -170,6 +171,22 @@ const linkedFulfillment = computed(() => order.value ? store.fulfillments.find(f
 
 // ── Tags ──────────────────────────────────────────────────────────
 const tagSuggestions = ['VIP', 'Wholesale', 'Repeat Customer', 'Gift', 'Rush', 'Local Pickup']
+/** Subscribe and save: what this order did for the shopper's subscriptions. */
+const subscriptionSummary = computed(() => {
+  const lines = order.value?.lineItems.filter((li) => li.subscription) ?? []
+  if (!lines.length) return null
+  const started = lines.filter((li) => li.subscription!.sequence === 1).length
+  const renewed = lines.length - started
+  const title = started && renewed
+    ? `Started ${started} and renewed ${renewed} ${renewed === 1 ? 'subscription' : 'subscriptions'}`
+    : started ? `Started ${started === 1 ? 'a subscription' : `${started} subscriptions`}` : `Recurring order for ${renewed === 1 ? 'a subscription' : `${renewed} subscriptions`}`
+  const oneTime = (order.value?.lineItems.length ?? 0) - lines.length
+  return {
+    title,
+    body: `${lines.length} of ${order.value!.lineItems.length} lines are on a subscription and repeat on their own schedule${oneTime ? `; ${oneTime === 1 ? 'the other line is' : `${oneTime} other lines are`} one-time` : ''}. Subscription prices already include the plan discount.`,
+  }
+})
+
 function onTagsChange(tags: unknown) {
   if (!order.value || !Array.isArray(tags)) return
   store.setOrderTags(order.value.id, tags.map(String))
@@ -270,6 +287,11 @@ function timelineIcon(entry: { kind: string; text: string }): string {
         <!-- Line items -->
         <v-card flat border rounded="lg" class="overflow-hidden">
           <div class="pa-5 pb-2"><MpSectionHeader icon="package" :title="`Line items (${order.lineItems.length})`" /></div>
+          <div v-if="subscriptionSummary" class="px-5 pb-2">
+            <MpAlert tone="info" live="off" :title="subscriptionSummary.title">
+              {{ subscriptionSummary.body }}
+            </MpAlert>
+          </div>
           <v-table density="comfortable" class="od-items-table">
             <thead>
               <tr>
@@ -287,6 +309,15 @@ function timelineIcon(entry: { kind: string; text: string }): string {
                 <td>
                   <div class="text-body-2 font-weight-medium">{{ li.product }}</div>
                   <div class="text-caption text-medium-emphasis">{{ li.sku }}</div>
+                  <div v-if="li.subscription" class="od-sub mt-1">
+                    <MpTagChip name="Subscription" color="violet" size="sm" />
+                    <span class="text-caption text-medium-emphasis">
+                      {{ li.subscription.planLabel }} · every {{ li.subscription.frequency.count === 1 ? li.subscription.frequency.unit : `${li.subscription.frequency.count} ${li.subscription.frequency.unit}s` }}
+                      · {{ li.subscription.discountPct }}% off ${{ li.subscription.unitPriceBefore }}
+                      · {{ li.subscription.sequence === 1 ? 'first order' : `delivery ${li.subscription.sequence}` }}
+                      · {{ li.subscription.subscriptionId }}
+                    </span>
+                  </div>
                 </td>
                 <td><MpStatusChip :status="li.status" type="fulfillment" size="sm" /></td>
                 <td class="text-right text-medium-emphasis text-no-wrap"><span class="mp-money">{{ money(li.price).symbol }}{{ money(li.price).integer }}<span class="mp-money__cents">.{{ money(li.price).cents }}</span></span></td>
@@ -687,5 +718,13 @@ function timelineIcon(entry: { kind: string; text: string }): string {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: rgb(var(--v-theme-on-surface-variant));
+}
+
+.od-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 420px;
 }
 </style>

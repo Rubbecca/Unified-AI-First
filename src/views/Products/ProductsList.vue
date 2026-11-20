@@ -26,6 +26,9 @@ import { useDisplay } from 'vuetify'
 import DvCatalogCta from '@/components/copilot/DvCatalogCta.vue'
 import { useCopilotStore } from '@/stores/useCopilot'
 import { useCatalogCopilotStore } from '@/stores/useCatalogCopilot'
+import { useSellingPlansStore } from '@/stores/useSellingPlans'
+import MpTagChip from '@/components/MpTagChip.vue'
+import BulkAssignPlanDialog from '@/components/sellingPlans/BulkAssignPlanDialog.vue'
 
 /**
  * Products — the commerce catalog list. Rebuilt from UAT `/commerce/:id/products`;
@@ -38,6 +41,8 @@ const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 const catalog = useCatalogCopilotStore()
+const sellingPlans = useSellingPlansStore()
+const planDialog = ref(false)
 // The Da Vinci CTA collapses to its mark on phones, and while the drawer it opens
 // is already open — the docked drawer narrows the page, and the full label would
 // push New product onto a row of its own.
@@ -518,12 +523,15 @@ onMounted(() => {
               <div class="prod-thumb"><v-icon size="16">image</v-icon></div>
             </v-avatar>
             <div>
-              <RouterLink
-                :to="{ name: 'ProductEdit', params: { accountId, productId: item.id } }"
-                class="prod-link text-body-2 font-weight-medium"
-              >
-                {{ item.name }}
-              </RouterLink>
+              <div class="d-flex align-center flex-wrap ga-2">
+                <RouterLink
+                  :to="{ name: 'ProductEdit', params: { accountId, productId: item.id } }"
+                  class="prod-link text-body-2 font-weight-medium"
+                >
+                  {{ item.name }}
+                </RouterLink>
+                <MpTagChip v-if="sellingPlans.hasActivePlan(item.id)" name="Subscription" color="violet" size="sm" />
+              </div>
               <div v-if="item.variants > 1" class="text-caption text-medium-emphasis">{{ item.variants }} variants</div>
               <div v-else-if="item.type === 'kit'" class="text-caption text-medium-emphasis">Kit</div>
             </div>
@@ -578,6 +586,7 @@ onMounted(() => {
       <v-btn variant="text" class="text-none" prepend-icon="tags" @click="openBulk('category')">Category</v-btn>
       <v-btn variant="text" class="text-none" prepend-icon="folder" @click="openBulk('collection')">Collection</v-btn>
       <v-btn variant="text" class="text-none" prepend-icon="store" @click="openBulk('channel')">Sales channel</v-btn>
+      <v-btn variant="text" class="text-none" prepend-icon="repeat" @click="planDialog = true">Assign subscription plan</v-btn>
       <v-btn variant="text" class="text-none text-error" prepend-icon="trash-2" @click="askBulkDelete">Delete</v-btn>
     </MpFloatingBulkBar>
 
@@ -607,6 +616,8 @@ onMounted(() => {
         <v-btn color="primary" variant="flat" class="text-none" :disabled="!bulkValue" @click="applyBulk">Apply to selection</v-btn>
       </template>
     </MpDialog>
+
+    <BulkAssignPlanDialog v-model="planDialog" :product-ids="selected" @applied="selected = []" />
 
     <!-- ── Export dialog ───────────────────────────────────────────── -->
     <MpDialog v-model="exportDialog" title="Export products" subtitle="Downloads a CSV of the rows you choose" size="md">

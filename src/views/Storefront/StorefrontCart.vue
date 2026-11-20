@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { formatMoney } from '@/maropay/money'
 import { useCommerceStore } from '@/stores/useCommerce'
-import { MAX_QTY, lineTotal, useStorefrontCartStore } from '@/stores/useStorefrontCart'
+import { deliveredLabel, useSellingPlansStore } from '@/stores/useSellingPlans'
+import { MAX_QTY, lineKey, lineTotal, useStorefrontCartStore } from '@/stores/useStorefrontCart'
 import type { CartLine } from '@/stores/useStorefrontCart'
 import StorefrontAnchor from './StorefrontAnchor.vue'
 import StorefrontExpressButtons from './StorefrontExpressButtons.vue'
@@ -14,17 +15,34 @@ import { CATEGORY_ICONS, productHandle } from './storefrontCatalog'
 // the store offers — Checkout, plus express buttons when the merchant shows them
 // (the accepted marks are in the footer).
 // The empty state's wording is the real page's.
+// Subscribe and save: a subscription line shows its plan label, "Delivered every
+// …" and the discounted price against the one-time price. Quantity can change
+// here, frequency can't (remove and add again). A line whose plan was switched
+// off since it was added becomes a one-time line at the normal price, with a notice.
 
 const router = useRouter()
 const storefront = inject(STOREFRONT)!
 const commerce = useCommerceStore()
 const cart = useStorefrontCartStore()
+const sellingPlans = useSellingPlansStore()
 
 const channelId = computed(() => storefront.channel.value.id)
 const currency = computed(() => storefront.currency.value)
 const lines = computed(() => cart.linesFor(channelId.value))
 const subtotal = computed(() => cart.subtotal(channelId.value, currency.value))
 const offer = computed(() => storefront.offerFor(subtotal.value))
+const hasSubscriptions = computed(() => lines.value.some((l) => l.subscription))
+
+/** Lines turned one-time because their plan is no longer active. */
+const convertedNames = ref<string[]>([])
+watch(
+  () => [channelId.value, lines.value.length, sellingPlans.plans.map((p) => `${p.id}:${p.status}`).join()],
+  () => {
+    const changed = cart.dropInactivePlans(channelId.value, (id) => sellingPlans.planById(id)?.status === 'active')
+    if (changed.length) convertedNames.value = [...new Set([...convertedNames.value, ...changed])]
+  },
+  { immediate: true },
+)
 
 function iconFor(line: CartLine): string {
   const category = commerce.products.find((p) => p.id === line.productId)?.category
@@ -32,7 +50,7 @@ function iconFor(line: CartLine): string {
 }
 
 function setQty(line: CartLine, value: number): void {
-  if (Number.isFinite(value)) cart.setQty(channelId.value, line.productId, value)
+  if (Number.isFinite(value)) cart.setQty(channelId.value, lineKey(line), value)
 }
 
 function checkout(express?: string): void {
@@ -51,12 +69,30 @@ function checkout(express?: string): void {
 
     <div v-else class="sf-cart__layout">
       <section class="sf-cart__lines" aria-label="Items in your cart">
+        <div v-if="convertedNames.length" class="sf-cart__notice" role="status">
+          <v-icon size="18">info</v-icon>
+          <span>
+            Subscription is no longer available for {{ convertedNames.join(', ') }}.
+            {{ convertedNames.length === 1 ? 'It’s' : 'They’re' }} now a one-time purchase at the regular price.
+          </span>
+        </div>
         <ul>
-          <li v-for="line in lines" :key="line.productId" class="sf-cart__line">
+          <li v-for="line in lines" :key="lineKey(line)" class="sf-cart__line">
             <span class="sf-cart__thumb" aria-hidden="true"><v-icon size="28">{{ iconFor(line) }}</v-icon></span>
             <div class="sf-cart__item">
               <StorefrontAnchor :href="`/products/${productHandle({ name: line.name, id: line.productId })}`" class="sf-cart__name">{{ line.name }}</StorefrontAnchor>
-              <span class="sf-muted">{{ formatMoney(lineTotal({ price: line.price, qty: 1 }, currency)) }} each</span>
+              <span v-if="line.variantTitle" class="sf-muted">{{ line.variantTitle }}</span>
+              <template v-if="line.subscription">
+                <span class="sf-cart__sub">
+                  <v-icon size="14" aria-hidden="true">refresh-cw</v-icon>
+                  {{ line.subscription.planLabel }} · {{ deliveredLabel(line.subscription.frequency) }}
+                </span>
+                <span>
+                  <s class="sf-muted"><span class="d-sr-only">Was </span>{{ formatMoney(lineTotal({ price: line.subscription.unitPriceBefore, qty: 1 }, currency)) }}</s>
+                  {{ formatMoney(lineTotal({ price: line.price, qty: 1 }, currency)) }} each
+                </span>
+              </template>
+              <span v-else class="sf-muted">{{ formatMoney(lineTotal({ price: line.price, qty: 1 }, currency)) }} each</span>
             </div>
             <div class="sf-qty sf-qty--sm" role="group" :aria-label="`Quantity of ${line.name}`">
               <button type="button" :aria-label="`Decrease quantity of ${line.name}`" @click="setQty(line, line.qty - 1)">
@@ -76,7 +112,7 @@ function checkout(express?: string): void {
               </button>
             </div>
             <span class="sf-cart__total">{{ formatMoney(lineTotal(line, currency)) }}</span>
-            <button type="button" class="sf-icon-btn" :aria-label="`Remove ${line.name}`" @click="cart.remove(channelId, line.productId)">
+            <button type="button" class="sf-icon-btn" :aria-label="`Remove ${line.name}`" @click="cart.remove(channelId, lineKey(line))">
               <v-icon size="18">trash-2</v-icon>
             </button>
           </li>
@@ -95,10 +131,15 @@ function checkout(express?: string): void {
         <p v-if="offer.payIn4.labels.length" class="sf-cart__instalments sf-muted">
           or 4 interest-free payments of {{ formatMoney(offer.payIn4.amount) }} with {{ offer.payIn4.labels.join(' or ') }}
         </p>
+        <p v-if="hasSubscriptions" class="sf-cart__account sf-muted">
+          <v-icon size="14" aria-hidden="true">user-round</v-icon>
+          <span>Subscriptions need an account. You’ll sign in or create one at checkout.</span>
+        </p>
         <button type="button" class="sf-button sf-button--block" @click="checkout()">
           <v-icon size="16">lock</v-icon> Checkout
         </button>
-        <template v-if="offer.express.length">
+        <!-- Express skips the account step subscriptions need, so it's one-time carts only. -->
+        <template v-if="offer.express.length && !hasSubscriptions">
           <p class="sf-or">or</p>
           <StorefrontExpressButtons :methods="offer.express" @pick="checkout" />
         </template>
@@ -179,6 +220,39 @@ function checkout(express?: string): void {
 .sf-cart__name {
   font-size: 15px;
   font-weight: 600;
+}
+
+.sf-cart__sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.sf-cart__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: #eef4fb;
+  color: #123a63;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.sf-cart__account {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.sf-cart__account .v-icon {
+  margin-top: 2px;
 }
 
 .sf-cart__total {

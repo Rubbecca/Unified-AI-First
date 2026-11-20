@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { formatMoney, sum } from '@/maropay/money'
+import { formatMoney, money, parseDecimal, sum } from '@/maropay/money'
 import type { CheckoutLineItem } from '@/maropay/model'
 import { isEmail } from '@/maropay/onboarding'
 import { MAROPAY_STORE_ROUTE } from '@/maropay/readiness'
@@ -9,6 +9,8 @@ import { cardErrors, cardLabel, flowForMethod, payButtonText } from '@/maropay/s
 import type { CardInput, ShopperMethod } from '@/maropay/storefront'
 import { useCommerceStore } from '@/stores/useCommerce'
 import { useMaropayStore } from '@/stores/useMaropay'
+import { DEMO_SHOPPER, addInterval, deliveredLabel, formatDate, frequencyLabel, newSubscriptionId, today, track, useSellingPlansStore } from '@/stores/useSellingPlans'
+import type { ShopperSubscription } from '@/stores/useSellingPlans'
 import { MAX_QTY, lineTotal, useStorefrontCartStore } from '@/stores/useStorefrontCart'
 import StorefrontAnchor from './StorefrontAnchor.vue'
 import StorefrontCardFields from './StorefrontCardFields.vue'
@@ -19,6 +21,7 @@ import StorefrontPaymentOptions from './StorefrontPaymentOptions.vue'
 import StorefrontReceipt from './StorefrontReceipt.vue'
 import { STOREFRONT } from './storefrontContext'
 import { CATEGORY_ICONS, productHandle } from './storefrontCatalog'
+import { signIn, signOut, signedIn } from './shopperSession'
 
 // The store's checkout (/checkout). One page in the real checkout's order —
 // express buttons, then Contact, Delivery and Payment — beside the order summary.
@@ -34,6 +37,7 @@ const storefront = inject(STOREFRONT)!
 const maropay = useMaropayStore()
 const commerce = useCommerceStore()
 const cart = useStorefrontCartStore()
+const sellingPlans = useSellingPlansStore()
 
 const channelId = computed(() => storefront.channel.value.id)
 const accountId = computed(() => String(route.params.accountId ?? '2000290'))
@@ -54,12 +58,62 @@ function delay(ms: number): Promise<void> {
 
 const buyNow = computed(() => {
   const product = commerce.products.find((p) => p.id === Number(query('buy')) && p.publishStatus === 'Published')
-  return product ? { product, qty: Math.min(MAX_QTY, Math.max(1, Math.floor(Number(query('qty')) || 1))) } : null
+  if (!product) return null
+  // The size picked on the product page: its own price and name.
+  const variant = product.detail?.hasVariants ? product.detail.variantsList.find((v) => v.id === Number(query('variant'))) : undefined
+  return {
+    product,
+    name: variant ? `${product.name} (${variant.title})` : product.name,
+    price: variant?.price || product.price,
+    qty: Math.min(MAX_QTY, Math.max(1, Math.floor(Number(query('qty')) || 1))),
+  }
 })
 
+const cartLines = computed(() => (buyNow.value ? [] : cart.linesFor(channelId.value)))
 const lineItems = computed<CheckoutLineItem[]>(() => (buyNow.value
-  ? [{ product: buyNow.value.product.name, sku: buyNow.value.product.sku, qty: buyNow.value.qty, price: buyNow.value.product.price }]
-  : cart.linesFor(channelId.value).map((l) => ({ product: l.name, sku: l.sku, qty: l.qty, price: l.price }))))
+  ? [{ product: buyNow.value.name, sku: buyNow.value.product.sku, qty: buyNow.value.qty, price: buyNow.value.price }]
+  : cartLines.value.map((l): CheckoutLineItem => ({
+    product: l.variantTitle ? `${l.name} (${l.variantTitle})` : l.name, sku: l.sku, qty: l.qty, price: l.price,
+    ...(l.subscription ? {
+      subscription: {
+        subscriptionId: '', productId: l.productId, productName: l.name, variantId: l.variantId, variantTitle: l.variantTitle,
+        planId: l.subscription.planId, planLabel: l.subscription.planLabel, frequency: { ...l.subscription.frequency },
+        discountPct: l.subscription.discountPct, unitPriceBefore: l.subscription.unitPriceBefore, unitPriceAfter: l.subscription.unitPriceAfter,
+        sequence: 1,
+      },
+    } : {}),
+  }))))
+
+// ── Subscribe and save handoff ──────────────────────────────────────
+// Each subscription line carries its record into the order. The subscription id
+// is fixed when the shopper pays, so the order in Commerce, the receipt and My
+// subscriptions all point at the same subscription. Creating the subscriptions
+// from the session's lines (this stands in for Checkout and Billing) is
+// idempotent, so a reload of the receipt doesn't create them twice.
+const createdSubs = ref<ShopperSubscription[]>([])
+
+function createSubscriptions(): void {
+  const s = session.value
+  if (!s) return
+  const lines = s.lineItems.filter((l) => l.subscription?.subscriptionId)
+  if (!lines.length) return
+  sellingPlans.createFromCheckout(lines.map((l) => {
+    const sub = l.subscription!
+    return {
+      id: sub.subscriptionId, productId: sub.productId, productName: sub.productName, variantId: sub.variantId, variantTitle: sub.variantTitle, qty: l.qty,
+      sub: { purchaseType: 'subscription', planId: sub.planId, planLabel: sub.planLabel, frequency: sub.frequency, discountPct: sub.discountPct, unitPriceBefore: sub.unitPriceBefore, unitPriceAfter: sub.unitPriceAfter },
+      customer: s.customer, address: addressLine.value, paymentMethod: s.cardLabel ?? s.methodLabel, orderNumber: s.order?.orderNumber,
+    }
+  }))
+  createdSubs.value = lines.map((l) => sellingPlans.subscriptionById(l.subscription!.subscriptionId)).filter((x): x is ShopperSubscription => !!x)
+}
+
+/** The lines as they go to Maropay: each subscription line gets its subscription id. */
+function linesForOrder(): CheckoutLineItem[] {
+  return lineItems.value.map((l) => (l.subscription
+    ? { ...l, subscription: { ...l.subscription, subscriptionId: newSubscriptionId(l.subscription.productId, l.subscription.variantId) } }
+    : l))
+}
 
 // ── The payment under way (persisted, so a reload resumes it) ──────
 
@@ -76,6 +130,31 @@ const total = computed(() => sum(shownLines.value.map((l) => lineTotal(l, curren
 const itemCount = computed(() => shownLines.value.reduce((n, l) => n + l.qty, 0))
 const offer = computed(() => storefront.offerFor(total.value))
 
+/** Subscription lines in the summary (before and after the order is placed). */
+const hasSubs = computed(() => shownLines.value.some((l) => l.subscription))
+const subLabels = computed(() => shownLines.value.map((l) => (l.subscription ? `${l.subscription.planLabel} · ${deliveredLabel(l.subscription.frequency)}` : null)))
+
+/** What repeats after today: each subscription's price per delivery and its next order date. */
+const recurring = computed(() => shownLines.value.filter((l) => l.subscription).map((l) => {
+  const sub = l.subscription!
+  const unit = parseDecimal(sub.unitPriceAfter, currency.value) ?? money(0, currency.value)
+  return {
+    key: `${sub.productId}-${sub.variantId ?? 0}-${sub.planId}`,
+    name: l.product,
+    qty: l.qty,
+    every: frequencyLabel(sub.frequency),
+    next: formatDate(addInterval(today(), sub.frequency)),
+    amount: formatMoney(money(unit.amount * l.qty, currency.value)),
+  }
+}))
+
+/** How much the subscription discount takes off this order. */
+const savings = computed(() => sum(shownLines.value.filter((l) => l.subscription).map((l) => {
+  const before = parseDecimal(l.subscription!.unitPriceBefore, currency.value) ?? money(0, currency.value)
+  const after = parseDecimal(l.subscription!.unitPriceAfter, currency.value) ?? money(0, currency.value)
+  return money((before.amount - after.amount) * l.qty, currency.value)
+}), currency.value))
+
 function iconFor(line: CheckoutLineItem): string {
   const category = commerce.products.find((p) => p.sku === line.sku)?.category
   return (category && CATEGORY_ICONS[category]) || 'package'
@@ -86,14 +165,55 @@ const editHref = computed(() => (buyNow.value ? `/products/${productHandle(buyNo
 // ── Form ─────────────────────────────────────────────────────────────
 // A sample shopper is filled in so a test payment is one press away.
 
-const contact = reactive({ email: 'ava.brown@example.com', news: false })
+const contact = reactive({ email: 'ava.brown@example.com', news: false, createAccount: false })
 const delivery = ref<'ship' | 'pickup'>('ship')
 const address = reactive({ firstName: 'Ava', lastName: 'Brown', address1: '200 Market Street', city: 'San Francisco', region: 'CA', postcode: '94105', country: 'United States' })
 const COUNTRIES = ['United States', 'Canada', 'Australia', 'New Zealand', 'United Kingdom']
 const card = ref<CardInput>({ number: '4242 4242 4242 4242', expiry: '12 / 30', cvc: '123' })
 
+// Signed in: the shopper's own email and saved addresses. A guest with a
+// subscription line must sign in or create an account (PRD open question with
+// Checkout; modelled as required here).
+const savedAddress = ref<string>(DEMO_SHOPPER.addresses[0]!)
+function fillAddress(line: string): void {
+  const [street = '', city = '', regionZip = ''] = line.split(', ').length > 3
+    ? [line.split(', ').slice(0, 2).join(', '), ...line.split(', ').slice(2)]
+    : line.split(', ')
+  const [region = '', postcode = ''] = regionZip.split(' ')
+  Object.assign(address, { address1: street, city, region, postcode, country: 'United States' })
+}
+watch(signedIn, (isIn) => {
+  if (!isIn) return
+  const [first = '', last = ''] = DEMO_SHOPPER.name.split(' ')
+  contact.email = DEMO_SHOPPER.email
+  contact.createAccount = false
+  Object.assign(address, { firstName: first, lastName: last })
+  savedAddress.value = DEMO_SHOPPER.addresses[0]!
+  fillAddress(savedAddress.value)
+}, { immediate: true })
+watch(savedAddress, (line) => {
+  if (line === 'new') Object.assign(address, { address1: '', city: '', region: '', postcode: '' })
+  else fillAddress(line)
+})
+const addressLine = computed(() => [address.address1, address.city, `${address.region} ${address.postcode}`.trim()].filter(Boolean).join(', '))
+
+/** Agreement to the recurring charge, required before paying for a subscription. */
+const consent = ref(false)
+const termsHref = computed(() => sellingPlans.blockSettings.termsUrl || '/policies/subscription-terms')
+
 /** Every provider's methods, in the store's lineup order — Maropay's beside the merchant's own and the manual ones. */
-const options = computed<ShopperMethod[]>(() => offer.value.methods)
+const options = computed<ShopperMethod[]>(() => offer.value.methods.filter(canRecur))
+
+/**
+ * With a subscription line, only methods that can be charged again without the
+ * shopper: cards, wallets (tokenised) and direct debits. Buy now pay later and
+ * manual methods drop out, and the page says so.
+ */
+function canRecur(m: ShopperMethod): boolean {
+  return !hasSubs.value || m.category === 'cards' || m.category === 'wallets' || m.category === 'local'
+}
+const notForSubs = computed(() => (hasSubs.value ? offer.value.methods.filter((m) => !canRecur(m)).map((m) => m.label) : []))
+const expressMethods = computed(() => offer.value.express.filter(canRecur))
 
 const methodId = ref<string | null>(null)
 watch(() => options.value.map((m) => m.id).join(), () => {
@@ -106,6 +226,8 @@ const attempted = ref(false)
 const errors = computed<Record<string, string>>(() => {
   const e: Record<string, string> = {}
   if (!isEmail(contact.email)) e.email = 'Enter an email address like name@example.com.'
+  if (hasSubs.value && !signedIn.value && !contact.createAccount) e.account = 'Sign in, or tick Create an account, to start a subscription.'
+  if (hasSubs.value && !consent.value) e.consent = 'Tick the box to agree to the recurring charge.'
   if (!address.firstName.trim()) e.firstName = 'Enter a first name.'
   if (!address.lastName.trim()) e.lastName = 'Enter a last name.'
   if (delivery.value === 'ship') {
@@ -181,9 +303,14 @@ async function submit(): Promise<void> {
 /** Express buttons skip the form: the wallet or PayPal supplies the shopper's details. */
 async function express(id: string): Promise<void> {
   if (busy.value) return
-  const chosen = offer.value.express.find((m) => m.id === id)
+  const chosen = expressMethods.value.find((m) => m.id === id)
   if (!chosen) return
   problem.value = null
+  // Express skips the form, but not the account and the agreement to recurring charges.
+  if (hasSubs.value && (errors.value.account || errors.value.consent)) {
+    attempted.value = true
+    return void focusFirstError()
+  }
   if (chosen.redirects) await pay(chosen)
   else walletId.value = chosen.id
 }
@@ -197,7 +324,7 @@ async function pay(chosen: ShopperMethod): Promise<void> {
     flow: flowForMethod(chosen, card.value.number),
     amount: total.value,
     customer: customer.value,
-    lineItems: lineItems.value,
+    lineItems: linesForOrder(),
     cardLabel: chosen.category === 'cards' ? cardLabel(card.value.number) : null,
   })
   if (!started.ok) {
@@ -249,12 +376,16 @@ watch(sheet, async (now, before) => {
 
 watch(done, async (isDone) => {
   if (!isDone) return
+  createSubscriptions()
   if (!buyNow.value) cart.clear(channelId.value)
   await nextTick()
   receipt.value?.focus()
 }, { immediate: true })
 
 onMounted(() => {
+  if (!done.value && lineItems.value.length) {
+    track('checkout_started', { item_count: itemCount.value, subscription_line_count: cartLines.value.filter((l) => l.subscription).length })
+  }
   const id = query('express')
   if (id && !session.value) void express(id)
 })
@@ -286,6 +417,8 @@ const storePaymentsHref = computed(() => router.resolve({ name: MAROPAY_STORE_RO
         :instructions="instructions"
         :store-name="storefront.chrome.value.wordmark"
         :home-href="storefront.link('/')"
+        :subscriptions="createdSubs"
+        :account-created-for="createdSubs.length && !signedIn && contact.createAccount ? contact.email : null"
       />
       <p v-if="adminLinks" class="sf-co__demo">
         <strong>Prototype</strong> — what the merchant sees:
@@ -305,19 +438,40 @@ const storePaymentsHref = computed(() => router.resolve({ name: MAROPAY_STORE_RO
       <h1 class="sr-only">Checkout</h1>
       <div class="sf-co__layout">
         <form class="sf-co__form" novalidate @submit.prevent="submit">
-          <section v-if="offer.express.length" class="sf-co__express" aria-labelledby="sf-co-express">
+          <section v-if="expressMethods.length" class="sf-co__express" aria-labelledby="sf-co-express">
             <h2 id="sf-co-express" class="sf-co__express-title">Express checkout</h2>
-            <StorefrontExpressButtons :methods="offer.express" :disabled="busy" @pick="express" />
+            <StorefrontExpressButtons :methods="expressMethods" :disabled="busy" @pick="express" />
             <p class="sf-or">OR</p>
           </section>
 
           <section class="sf-co__step" aria-labelledby="sf-co-contact">
             <h2 id="sf-co-contact" class="sf-co__step-title"><span class="sf-co__num" aria-hidden="true">1</span> Contact</h2>
-            <div class="sf-field">
-              <label for="sf-co-email">Email</label>
-              <input id="sf-co-email" v-model="contact.email" class="sf-input" type="email" autocomplete="email" :aria-invalid="!!errorFor('email')" :aria-describedby="errorFor('email') ? 'sf-co-email-err' : undefined">
-              <span v-if="errorFor('email')" id="sf-co-email-err" class="sf-field__error">{{ errorFor('email') }}</span>
+            <div v-if="signedIn" class="sf-co__account">
+              <v-icon size="20" aria-hidden="true">user-round</v-icon>
+              <span class="sf-co__account-who"><strong>{{ DEMO_SHOPPER.name }}</strong><span class="sf-muted">{{ DEMO_SHOPPER.email }}</span></span>
+              <button type="button" class="sf-co__textbtn" @click="signOut">Sign out</button>
             </div>
+            <template v-else>
+              <div v-if="hasSubs" id="sf-co-account" class="sf-co__gate" :class="{ 'is-invalid': !!errorFor('account') }" tabindex="-1" :aria-invalid="!!errorFor('account')">
+                <v-icon size="20" aria-hidden="true">repeat</v-icon>
+                <div>
+                  <p class="sf-co__gate-title">Subscriptions need an account</p>
+                  <p class="sf-muted">So you can skip, pause or cancel deliveries later. Sign in, or create an account with the email below.</p>
+                  <button type="button" class="sf-button sf-button--secondary sf-co__gate-btn" @click="signIn">Sign in</button>
+                  <span class="sf-muted sf-co__gate-demo">Prototype: signs in as {{ DEMO_SHOPPER.name }}</span>
+                </div>
+              </div>
+              <div class="sf-field">
+                <label for="sf-co-email">Email</label>
+                <input id="sf-co-email" v-model="contact.email" class="sf-input" type="email" autocomplete="email" :aria-invalid="!!errorFor('email')" :aria-describedby="errorFor('email') ? 'sf-co-email-err' : undefined">
+                <span v-if="errorFor('email')" id="sf-co-email-err" class="sf-field__error">{{ errorFor('email') }}</span>
+              </div>
+              <label v-if="hasSubs" class="sf-co__check">
+                <input v-model="contact.createAccount" type="checkbox" :aria-describedby="errorFor('account') ? 'sf-co-account-err' : undefined">
+                Create an account with this email
+              </label>
+              <span v-if="errorFor('account')" id="sf-co-account-err" class="sf-field__error">{{ errorFor('account') }}</span>
+            </template>
             <label class="sf-co__check">
               <input v-model="contact.news" type="checkbox">
               Email me news and offers
@@ -338,6 +492,14 @@ const storePaymentsHref = computed(() => router.resolve({ name: MAROPAY_STORE_RO
                 <span><strong>Click &amp; collect</strong><span class="sf-muted">Collect from the store · Free</span></span>
               </label>
             </div>
+            <label v-if="signedIn && delivery === 'ship'" class="sf-field sf-co__saved">
+              Saved addresses
+              <select v-model="savedAddress" class="sf-input">
+                <option v-for="a in DEMO_SHOPPER.addresses" :key="a" :value="a">{{ a }}</option>
+                <option value="new">Use a new address</option>
+              </select>
+            </label>
+            <p v-if="hasSubs && delivery === 'ship'" class="sf-co__note sf-muted"><v-icon size="14">repeat</v-icon> Future deliveries go to this address too. You can change it in My subscriptions.</p>
             <div class="sf-co__grid">
               <div class="sf-field">
                 <label for="sf-co-first">First name</label>
@@ -395,6 +557,13 @@ const storePaymentsHref = computed(() => router.resolve({ name: MAROPAY_STORE_RO
                 />
               </template>
             </StorefrontPaymentOptions>
+            <p v-if="hasSubs && options.length" class="sf-co__note sf-muted sf-co__recur-note">
+              <v-icon size="14">repeat</v-icon>
+              <span>
+                We save this payment method securely to charge your future deliveries.
+                <template v-if="notForSubs.length">{{ notForSubs.join(', ') }} can’t be used for subscriptions.</template>
+              </span>
+            </p>
             <!-- No provider at all: nothing to choose, nothing to press. -->
             <div v-else class="sf-co__none">
               <p><strong>{{ storeName }} isn’t taking online payments yet.</strong></p>
@@ -404,6 +573,19 @@ const storePaymentsHref = computed(() => router.resolve({ name: MAROPAY_STORE_RO
               </p>
             </div>
           </fieldset>
+
+          <div v-if="hasSubs && options.length" class="sf-co__consent" :class="{ 'is-invalid': !!errorFor('consent') }">
+            <label class="sf-co__check sf-co__consent-check">
+              <input id="sf-co-consent" v-model="consent" type="checkbox" :aria-invalid="!!errorFor('consent')" aria-describedby="sf-co-consent-text">
+              <span id="sf-co-consent-text">
+                I agree that {{ storeName }} will charge my payment method automatically for
+                {{ recurring.length === 1 ? 'my subscription' : `my ${recurring.length} subscriptions` }}, at the price and frequency in the order summary, until I cancel.
+                I can skip, pause or cancel any time in My subscriptions.
+              </span>
+            </label>
+            <StorefrontAnchor :href="termsHref" class="sf-co__terms">Subscription terms</StorefrontAnchor>
+            <span v-if="errorFor('consent')" class="sf-field__error">{{ errorFor('consent') }}</span>
+          </div>
 
           <div v-if="message" class="sf-co__alert" role="alert">
             <v-icon size="18">circle-alert</v-icon>
@@ -426,20 +608,37 @@ const storePaymentsHref = computed(() => router.resolve({ name: MAROPAY_STORE_RO
             <StorefrontAnchor :href="editHref" class="sf-co__edit">{{ buyNow ? 'Edit' : 'Edit cart' }}</StorefrontAnchor>
           </div>
           <ul class="sf-co__lines">
-            <li v-for="line in shownLines" :key="line.sku">
+            <li v-for="(line, index) in shownLines" :key="`${line.sku}-${index}`">
               <span class="sf-co__thumb" aria-hidden="true">
                 <v-icon size="22">{{ iconFor(line) }}</v-icon>
                 <span class="sf-co__qty">{{ line.qty }}</span>
               </span>
-              <span class="sf-co__line-name">{{ line.product }}<span class="sr-only">, quantity {{ line.qty }}</span></span>
+              <span class="sf-co__line-name">
+                {{ line.product }}<span class="sr-only">, quantity {{ line.qty }}</span>
+                <span v-if="subLabels[index]" class="sf-co__line-sub"><v-icon size="12" aria-hidden="true">repeat</v-icon> {{ subLabels[index] }}</span>
+              </span>
               <span>{{ formatMoney(lineTotal(line, currency)) }}</span>
             </li>
           </ul>
           <dl class="sf-co__sums">
             <div><dt>Subtotal · {{ itemCount }} {{ itemCount === 1 ? 'item' : 'items' }}</dt><dd>{{ formatMoney(total) }}</dd></div>
+            <div v-if="savings.amount > 0" class="sf-co__saving"><dt>Subscription savings</dt><dd>−{{ formatMoney(savings) }}</dd></div>
             <div><dt>Shipping</dt><dd>Free</dd></div>
-            <div class="sf-co__grand"><dt>Total</dt><dd><span class="sf-muted sf-co__currency">{{ currency }}</span> {{ formatMoney(total) }}</dd></div>
+            <div class="sf-co__grand"><dt>{{ recurring.length ? 'Due today' : 'Total' }}</dt><dd><span class="sf-muted sf-co__currency">{{ currency }}</span> {{ formatMoney(total) }}</dd></div>
           </dl>
+          <section v-if="recurring.length" class="sf-co__recurring" aria-labelledby="sf-co-recurring">
+            <h3 id="sf-co-recurring" class="sf-co__recurring-title"><v-icon size="16" aria-hidden="true">repeat</v-icon> Then, on repeat</h3>
+            <ul>
+              <li v-for="r in recurring" :key="r.key">
+                <span class="sf-co__recurring-what">
+                  <span>{{ r.name }}<template v-if="r.qty > 1"> × {{ r.qty }}</template></span>
+                  <span class="sf-muted">{{ r.every.replace(/^e/, 'E') }} · next {{ r.next }}</span>
+                </span>
+                <span class="sf-co__recurring-amount">{{ r.amount }}</span>
+              </li>
+            </ul>
+            <p class="sf-muted sf-co__recurring-note">Includes your subscription discount. Free shipping. Skip, pause or cancel any time.</p>
+          </section>
         </aside>
       </div>
     </template>
@@ -681,6 +880,174 @@ legend.sf-co__step-title {
   align-items: center;
   gap: 12px;
   font-size: 14px;
+}
+
+.sf-co__line-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sf-co__line-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--sf-accent, #1d4ed8);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.sf-co__account,
+.sf-co__gate {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid #e3e3e0;
+  border-radius: 8px;
+}
+
+.sf-co__account {
+  align-items: center;
+}
+
+.sf-co__account-who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  font-size: 14px;
+}
+
+.sf-co__gate {
+  background: #f7f7f5;
+}
+
+.sf-co__gate.is-invalid,
+.sf-co__consent.is-invalid {
+  border-color: #b42318;
+}
+
+.sf-co__gate p {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.sf-co__gate-title {
+  font-weight: 600;
+}
+
+.sf-co__gate-btn {
+  margin-top: 8px;
+  margin-right: 10px;
+}
+
+.sf-co__gate-demo {
+  font-size: 12px;
+}
+
+.sf-co__textbtn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.sf-co__saved {
+  margin-bottom: 12px;
+}
+
+.sf-co__recur-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.sf-co__consent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 16px;
+  padding: 12px 14px;
+  border: 1px solid #e3e3e0;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.sf-co__consent-check {
+  align-items: flex-start;
+  line-height: 1.45;
+}
+
+.sf-co__consent-check input {
+  margin-top: 3px;
+}
+
+.sf-co__terms {
+  margin-left: 24px;
+  font-size: 13px;
+  text-decoration: underline !important;
+}
+
+.sf-co__saving dd {
+  color: #067647;
+  font-weight: 600;
+}
+
+.sf-co__recurring {
+  margin-top: 20px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: #f7f7f5;
+}
+
+.sf-co__recurring-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sf-co__recurring ul {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+
+.sf-co__recurring li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sf-co__recurring-what {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sf-co__recurring-what .sf-muted {
+  font-size: 12px;
+}
+
+.sf-co__recurring-amount {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sf-co__recurring-note {
+  margin: 10px 0 0;
+  font-size: 12px;
 }
 
 .sf-co__thumb {
