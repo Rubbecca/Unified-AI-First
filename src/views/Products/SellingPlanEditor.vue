@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import MpWizardShell from '@/components/MpWizardShell.vue'
 import MpWizardStepCard from '@/components/MpWizardStepCard.vue'
@@ -8,10 +8,9 @@ import MpAlert from '@/components/MpAlert.vue'
 import MpConfirmDialog from '@/components/MpConfirmDialog.vue'
 import MpEmptyState from '@/components/MpEmptyState.vue'
 import MpStatusChip from '@/components/MpStatusChip.vue'
-import MpSegmentedControl from '@/components/MpSegmentedControl.vue'
 import { optionLabel, plural } from '@/components/sellingPlans/planCopy'
 import { useDirtyLeaveGuard } from '@/composables/useDirtyLeaveGuard'
-import { useCommerceStore, type PublishStatus } from '@/stores/useCommerce'
+import { useCommerceStore, type ProductVariant, type PublishStatus } from '@/stores/useCommerce'
 import {
   MAX_DISCOUNT_PCT,
   MAX_PLANS_PER_PRODUCT,
@@ -77,16 +76,33 @@ function initialForm() {
   }
 }
 
+/**
+ * A product on this plan and the variants it leaves out. Variant exclusions
+ * live on the product's assignment (ProductPlanAssignment.excludedVariantIds),
+ * so they apply to every plan on that product, as in the product editor.
+ */
+interface PlanProduct {
+  productId: number
+  excluded: number[]
+}
+
 /** Products on this plan when the page opened (empty for a new plan). */
 const initialProductIds = planId.value
   ? store.assignments.filter((a) => a.planIds.includes(planId.value!)).map((a) => a.productId)
   : []
 
 const form = ref(initialForm())
-const selectedIds = ref<number[]>([...initialProductIds])
+const planProducts = ref<PlanProduct[]>(initialProductIds.map((productId) => ({
+  productId,
+  excluded: [...(store.assignmentFor(productId)?.excludedVariantIds ?? [])],
+})))
+const selectedIds = computed(() => planProducts.value.map((p) => p.productId))
 
 function snapshot(): string {
-  return JSON.stringify({ form: form.value, products: [...selectedIds.value].sort((a, b) => a - b) })
+  const products = [...planProducts.value]
+    .sort((a, b) => a.productId - b.productId)
+    .map((p) => [p.productId, [...p.excluded].sort((a, b) => a - b)])
+  return JSON.stringify({ form: form.value, products })
 }
 const savedSnapshot = snapshot()
 const isDirty = computed(() => !notFound.value && snapshot() !== savedSnapshot)
@@ -160,6 +176,70 @@ function removeOption(key: number) {
 
 // ── Products ────────────────────────────────────────────────────────────────
 
+const productById = computed(() => new Map(commerce.products.map((p) => [p.id, p])))
+
+/** Real variants only (detail.variantsList). Empty = a single default variant. */
+function variantsOf(productId: number): ProductVariant[] {
+  return productById.value.get(productId)?.detail?.variantsList ?? []
+}
+
+/** Plans the product has besides this one. */
+function otherPlansOf(productId: number): number {
+  return (store.assignmentFor(productId)?.planIds ?? []).filter((id) => id !== planId.value).length
+}
+
+/** Variants a product brings to the plan: 1 for a product without variants. */
+function variantCountOf(productId: number, excluded: number[]): number {
+  const variants = variantsOf(productId)
+  return variants.length ? variants.filter((v) => !excluded.includes(v.id)).length : 1
+}
+
+// ── On this plan (summary above the picker) ──
+
+const planVariantCount = computed(() =>
+  planProducts.value.reduce((n, p) => n + variantCountOf(p.productId, p.excluded), 0))
+
+const SUMMARY_LIMIT = 6
+const showAllOnPlan = ref(false)
+/** Newest additions first, so what was just added is in view. */
+const planProductsShown = computed(() => {
+  const newestFirst = [...planProducts.value].reverse()
+  return showAllOnPlan.value ? newestFirst : newestFirst.slice(0, SUMMARY_LIMIT)
+})
+
+const editingVariants = ref<number | null>(null)
+const addedNotice = ref('')
+let noticeTimer: ReturnType<typeof setTimeout> | undefined
+
+function coverageLabel(p: PlanProduct): string {
+  const variants = variantsOf(p.productId)
+  if (!variants.length) return 'No variants'
+  const on = variants.filter((v) => !p.excluded.includes(v.id))
+  if (on.length === variants.length) return `All ${variants.length} variants`
+  return `${on.length} of ${variants.length} variants: ${on.map((v) => v.title).join(', ')}`
+}
+
+function setPlanVariant(p: PlanProduct, variantId: number, on: boolean | null) {
+  const rest = p.excluded.filter((id) => id !== variantId)
+  const next = on ? rest : [...rest, variantId]
+  // Keep at least one variant: removing the product is the way to take it all off.
+  if (variantCountOf(p.productId, next) === 0) return
+  p.excluded = next
+}
+
+function removeFromPlan(productId: number) {
+  planProducts.value = planProducts.value.filter((p) => p.productId !== productId)
+  if (editingVariants.value === productId) editingVariants.value = null
+}
+
+function removeAllFromPlan() {
+  planProducts.value = []
+  editingVariants.value = null
+  showAllOnPlan.value = false
+}
+
+// ── Add products (picker) ──
+
 interface ProductRow {
   id: number
   name: string
@@ -167,20 +247,18 @@ interface ProductRow {
   price: string
   publishStatus: PublishStatus
   productType: string
-  /** Plans the product has besides this one. */
+  variantCount: number
   otherPlans: number
+  onPlan: boolean
+  /** Already has the maximum number of other plans. */
+  full: boolean
   selectable: boolean
 }
 
-/** Products already on the plan list first, so an edit opens on what the plan covers. */
-const orderedProducts = computed(() => [
-  ...commerce.products.filter((p) => initialProductIds.includes(p.id)),
-  ...commerce.products.filter((p) => !initialProductIds.includes(p.id)),
-])
-
-const productRows = computed<ProductRow[]>(() => orderedProducts.value.map((p) => {
-  const ids = store.assignmentFor(p.id)?.planIds ?? []
-  const otherPlans = ids.filter((id) => id !== planId.value).length
+const productRows = computed<ProductRow[]>(() => commerce.products.map((p) => {
+  const otherPlans = otherPlansOf(p.id)
+  const onPlan = selectedIds.value.includes(p.id)
+  const full = otherPlans >= MAX_PLANS_PER_PRODUCT
   return {
     id: p.id,
     name: p.name,
@@ -188,9 +266,11 @@ const productRows = computed<ProductRow[]>(() => orderedProducts.value.map((p) =
     price: p.price,
     publishStatus: p.publishStatus,
     productType: p.productType,
+    variantCount: variantsOf(p.id).length,
     otherPlans,
-    // A product already on this plan always stays removable.
-    selectable: otherPlans < MAX_PLANS_PER_PRODUCT || selectedIds.value.includes(p.id),
+    onPlan,
+    full,
+    selectable: !onPlan && !full,
   }
 }))
 
@@ -198,26 +278,18 @@ const productSearch = ref('')
 const collection = ref<string | null>(null)
 const tag = ref<string | null>(null)
 const productType = ref<string | null>(null)
-const view = ref<'all' | 'selected'>('all')
 
 const collectionOptions = computed(() => [...new Set(commerce.products.flatMap((p) => p.collections))].sort())
 const tagOptions = computed(() => [...new Set(commerce.products.flatMap((p) => p.tags ?? []))].sort())
 const typeOptions = computed(() => [...new Set(commerce.products.map((p) => p.productType))].sort())
-
-const viewItems = computed(() => [
-  { value: 'all', label: 'All products' },
-  { value: 'selected', label: `Selected (${selectedIds.value.length})` },
-])
 
 const hasProductFilters = computed(() =>
   !!productSearch.value.trim() || !!collection.value || !!tag.value || !!productType.value)
 
 const filteredProducts = computed(() => {
   const term = productSearch.value.trim().toLowerCase()
-  const byId = new Map(commerce.products.map((p) => [p.id, p]))
   return productRows.value.filter((row) => {
-    const p = byId.get(row.id)!
-    if (view.value === 'selected' && !selectedIds.value.includes(row.id)) return false
+    const p = productById.value.get(row.id)!
     if (term && !row.name.toLowerCase().includes(term) && !row.sku.toLowerCase().includes(term)) return false
     if (collection.value && !p.collections.includes(collection.value)) return false
     if (tag.value && !(p.tags ?? []).includes(tag.value)) return false
@@ -226,21 +298,51 @@ const filteredProducts = computed(() => {
   })
 })
 
+/** Ticked in the picker, not yet added. Variants per ticked product (all, until narrowed). */
+const picked = ref<number[]>([])
+const pickedVariants = ref<Record<number, number[]>>({})
+const expanded = ref<string[]>([])
+
+watch(picked, (ids) => {
+  const next: Record<number, number[]> = {}
+  for (const id of ids) next[id] = pickedVariants.value[id] ?? variantsOf(id).map((v) => v.id)
+  pickedVariants.value = next
+})
+
+const pickedVariantCount = computed(() =>
+  picked.value.reduce((n, id) => n + (variantsOf(id).length ? (pickedVariants.value[id]?.length ?? 0) : 1), 0))
+
+function isVariantPicked(productId: number, variantId: number): boolean {
+  return picked.value.includes(productId) && (pickedVariants.value[productId] ?? []).includes(variantId)
+}
+
+/** Ticking a variant ticks its product; unticking the last one unticks it. */
+function pickVariant(productId: number, variantId: number, on: boolean | null) {
+  const current = picked.value.includes(productId) ? (pickedVariants.value[productId] ?? []) : []
+  const next = on ? [...new Set([...current, variantId])] : current.filter((id) => id !== variantId)
+  if (!next.length) {
+    picked.value = picked.value.filter((id) => id !== productId)
+    return
+  }
+  pickedVariants.value = { ...pickedVariants.value, [productId]: next }
+  if (!picked.value.includes(productId)) picked.value = [...picked.value, productId]
+}
+
 /** Select-all works on every filtered product (all pages), not just the visible page. */
 const filteredSelectable = computed(() => filteredProducts.value.filter((r) => r.selectable).map((r) => r.id))
 const allFilteredSelected = computed(() =>
-  filteredSelectable.value.length > 0 && filteredSelectable.value.every((id) => selectedIds.value.includes(id)))
+  filteredSelectable.value.length > 0 && filteredSelectable.value.every((id) => picked.value.includes(id)))
 const someFilteredSelected = computed(() =>
-  !allFilteredSelected.value && filteredSelectable.value.some((id) => selectedIds.value.includes(id)))
-const blockedInFilter = computed(() => filteredProducts.value.filter((r) => !r.selectable).length)
+  !allFilteredSelected.value && filteredSelectable.value.some((id) => picked.value.includes(id)))
+const blockedInFilter = computed(() => filteredProducts.value.filter((r) => r.full && !r.onPlan).length)
 
 function toggleAllFiltered(on: boolean | null) {
-  const ids = new Set(selectedIds.value)
+  const ids = new Set(picked.value)
   for (const id of filteredSelectable.value) {
     if (on) ids.add(id)
     else ids.delete(id)
   }
-  selectedIds.value = [...ids]
+  picked.value = [...ids]
 }
 
 function clearProductFilters() {
@@ -250,18 +352,39 @@ function clearProductFilters() {
   productType.value = null
 }
 
-function clearSelection() {
-  selectedIds.value = []
-  view.value = 'all'
+function clearPicked() {
+  picked.value = []
+}
+
+function addPicked() {
+  if (!picked.value.length) return
+  const added = picked.value.map((productId) => {
+    const keep = pickedVariants.value[productId] ?? []
+    return { productId, excluded: variantsOf(productId).map((v) => v.id).filter((id) => !keep.includes(id)) }
+  })
+  const variants = added.reduce((n, p) => n + variantCountOf(p.productId, p.excluded), 0)
+  planProducts.value = [...planProducts.value, ...added]
+  addedNotice.value = `Added ${plural(added.length, 'product')} (${plural(variants, 'variant')})`
+  clearTimeout(noticeTimer)
+  noticeTimer = setTimeout(() => { addedNotice.value = '' }, 5000)
+  picked.value = []
+  expanded.value = []
 }
 
 const toAdd = computed(() => selectedIds.value.filter((id) => !initialProductIds.includes(id)))
 const toRemove = computed(() => initialProductIds.filter((id) => !selectedIds.value.includes(id)))
+/** Products kept on the plan whose variants changed. */
+const variantChanges = computed(() => planProducts.value.filter((p) => {
+  if (!initialProductIds.includes(p.productId)) return false
+  const before = [...(store.assignmentFor(p.productId)?.excludedVariantIds ?? [])].sort((a, b) => a - b)
+  return JSON.stringify(before) !== JSON.stringify([...p.excluded].sort((a, b) => a - b))
+}))
 const changeSummary = computed(() => {
   if (!isEdit.value) return ''
   const parts: string[] = []
   if (toAdd.value.length) parts.push(`${toAdd.value.length} to add`)
   if (toRemove.value.length) parts.push(`${toRemove.value.length} to remove`)
+  if (variantChanges.value.length) parts.push(`variants changed on ${variantChanges.value.length}`)
   return parts.length ? `${parts.join(', ')} when you save` : ''
 })
 
@@ -271,6 +394,7 @@ const productHeaders = [
   { title: 'Type', key: 'productType', sortable: true },
   { title: 'Price', key: 'price', sortable: false, align: 'end' as const },
   { title: 'Other plans', key: 'otherPlans', sortable: true, align: 'end' as const },
+  { title: '', key: 'data-table-expand', sortable: false, width: '56px' },
 ]
 
 // ── Shopper preview ─────────────────────────────────────────────────────────
@@ -323,6 +447,13 @@ function save() {
   }
   if (toAdd.value.length) store.assignPlans(toAdd.value, [id], toAdd.value.length === 1 ? 'single' : 'bulk')
   if (toRemove.value.length) store.unassignPlan(toRemove.value, id)
+  // Variant choices: the excluded list sits on the product's assignment.
+  for (const p of planProducts.value) {
+    const a = store.assignmentFor(p.productId)
+    if (a && JSON.stringify([...a.excludedVariantIds].sort()) !== JSON.stringify([...p.excluded].sort())) {
+      store.setAssignment(p.productId, { planIds: a.planIds, purchaseOption: a.purchaseOption, excludedVariantIds: [...p.excluded] })
+    }
+  }
 
   allowNextLeave()
   router.push({ ...listRoute.value, query: { flash: isEdit.value ? 'plan-updated' : 'plan-created' } })
@@ -520,8 +651,94 @@ function cancel() {
 
       <MpWizardStepCard
         title="Products"
-        :description="`Choose the products shoppers can subscribe to with this plan. A product can have up to ${MAX_PLANS_PER_PRODUCT} plans.`"
+        :description="`Add the products and variants shoppers can subscribe to with this plan. A product can have up to ${MAX_PLANS_PER_PRODUCT} plans.`"
       >
+        <!-- On this plan: what the plan covers now, before Save. -->
+        <section class="spe-onplan" aria-labelledby="spe-onplan-heading">
+          <div class="d-flex flex-wrap align-center ga-3">
+            <h3 id="spe-onplan-heading" class="text-subtitle-1 font-weight-bold">On this plan</h3>
+            <span class="spe-onplan__count" aria-live="polite">
+              {{ plural(planProducts.length, 'product') }} · {{ plural(planVariantCount, 'variant') }}
+            </span>
+            <span v-if="addedNotice" class="spe-onplan__added text-caption" role="status">
+              <v-icon size="14" icon="check" /> {{ addedNotice }}
+            </span>
+            <span v-else-if="changeSummary" class="text-caption text-medium-emphasis">{{ changeSummary }}</span>
+            <v-spacer />
+            <v-btn v-if="planProducts.length" variant="text" size="small" class="text-none" @click="removeAllFromPlan">
+              Remove all
+            </v-btn>
+          </div>
+
+          <p v-if="!planProducts.length" class="spe-onplan__empty text-body-2 text-medium-emphasis">
+            No products yet. Tick products below, or expand one to choose its variants, then select <strong>Add to plan</strong>.
+          </p>
+
+          <ul v-else class="spe-onplan__list">
+            <li v-for="p in planProductsShown" :key="p.productId" class="spe-onplan__item">
+              <div class="spe-onplan__row">
+                <div class="flex-grow-1 min-w-0">
+                  <div class="text-body-2 font-weight-medium">{{ productById.get(p.productId)?.name }}</div>
+                  <div class="text-caption text-medium-emphasis">
+                    {{ productById.get(p.productId)?.sku }} · {{ coverageLabel(p) }}
+                  </div>
+                  <div v-if="p.excluded.length && otherPlansOf(p.productId) > 0" class="text-caption spe-onplan__shared">
+                    These variants also apply to its {{ plural(otherPlansOf(p.productId), 'other plan') }}
+                  </div>
+                </div>
+                <v-btn
+                  v-if="variantsOf(p.productId).length"
+                  variant="text"
+                  size="small"
+                  class="text-none"
+                  :aria-expanded="editingVariants === p.productId"
+                  @click="editingVariants = editingVariants === p.productId ? null : p.productId"
+                >
+                  {{ editingVariants === p.productId ? 'Done' : 'Edit variants' }}
+                </v-btn>
+                <v-btn
+                  icon="x"
+                  variant="text"
+                  density="comfortable"
+                  size="small"
+                  :aria-label="`Remove ${productById.get(p.productId)?.name} from this plan`"
+                  @click="removeFromPlan(p.productId)"
+                />
+              </div>
+              <div v-if="editingVariants === p.productId" class="spe-onplan__variants">
+                <v-checkbox
+                  v-for="v in variantsOf(p.productId)"
+                  :key="v.id"
+                  :model-value="!p.excluded.includes(v.id)"
+                  :disabled="!p.excluded.includes(v.id) && variantCountOf(p.productId, p.excluded) === 1"
+                  :label="`${v.title} · $${v.price}`"
+                  density="compact"
+                  hide-details
+                  @update:model-value="setPlanVariant(p, v.id, $event)"
+                />
+                <p class="text-caption text-medium-emphasis mb-0">
+                  Keep at least one variant. To take them all off, remove the product.
+                  <template v-if="otherPlansOf(p.productId) > 0">
+                    Variant choices apply to every plan on this product.
+                  </template>
+                </p>
+              </div>
+            </li>
+          </ul>
+          <v-btn
+            v-if="planProducts.length > SUMMARY_LIMIT"
+            variant="text"
+            size="small"
+            class="text-none mt-1"
+            @click="showAllOnPlan = !showAllOnPlan"
+          >
+            {{ showAllOnPlan ? 'Show fewer' : `Show all ${planProducts.length}` }}
+          </v-btn>
+        </section>
+
+        <v-divider class="my-5" />
+
+        <h3 class="text-subtitle-1 font-weight-bold mb-3">Add products</h3>
         <div class="spe-filters">
           <!-- hide-details on these toolbar-style filters is deliberate: they never validate. -->
           <v-text-field
@@ -559,27 +776,24 @@ function cancel() {
           />
         </div>
 
-        <div class="d-flex flex-wrap align-center ga-3 mt-4 mb-3">
-          <MpSegmentedControl
-            :model-value="view"
-            :items="viewItems"
-            size="sm"
-            ariaLabel="Show products"
-            @update:model-value="(v) => (view = v === 'selected' ? 'selected' : 'all')"
-          />
-          <span class="text-body-2 font-weight-medium" aria-live="polite">
-            {{ plural(selectedIds.length, 'product') }} selected
+        <div class="spe-addbar" :class="{ 'spe-addbar--on': picked.length }">
+          <span class="text-body-2" aria-live="polite">
+            <template v-if="picked.length">
+              <strong>{{ plural(picked.length, 'product') }} selected</strong> · {{ plural(pickedVariantCount, 'variant') }}
+            </template>
+            <template v-else>Tick products to add. Expand a product to pick only some variants.</template>
           </span>
-          <span v-if="changeSummary" class="text-caption text-medium-emphasis">{{ changeSummary }}</span>
           <v-spacer />
+          <v-btn v-if="picked.length" variant="text" size="small" class="text-none" @click="clearPicked">Clear</v-btn>
           <v-btn
-            v-if="selectedIds.length"
-            variant="text"
-            size="small"
+            color="primary"
+            variant="flat"
+            prepend-icon="plus"
             class="text-none"
-            @click="clearSelection"
+            :disabled="!picked.length"
+            @click="addPicked"
           >
-            Clear selection
+            Add to plan
           </v-btn>
         </div>
 
@@ -589,12 +803,14 @@ function cancel() {
         </MpAlert>
 
         <v-data-table
-          v-model="selectedIds"
+          v-model="picked"
+          v-model:expanded="expanded"
           :headers="productHeaders"
           :items="filteredProducts"
           item-value="id"
           item-selectable="selectable"
           show-select
+          show-expand
           hover
           density="comfortable"
           :items-per-page="10"
@@ -612,8 +828,13 @@ function cancel() {
 
           <template #item.name="{ item }">
             <div class="py-2">
-              <div class="text-body-2 font-weight-medium">{{ item.name }}</div>
-              <div class="text-caption text-medium-emphasis">{{ item.sku }}</div>
+              <div class="d-flex align-center ga-2">
+                <span class="text-body-2 font-weight-medium">{{ item.name }}</span>
+                <span v-if="item.onPlan" class="spe-table__on">On this plan</span>
+              </div>
+              <div class="text-caption text-medium-emphasis">
+                {{ item.sku }}<template v-if="item.variantCount"> · {{ plural(item.variantCount, 'variant') }}</template>
+              </div>
             </div>
           </template>
 
@@ -626,21 +847,46 @@ function cancel() {
           </template>
 
           <template #item.otherPlans="{ item }">
-            <span v-if="!item.selectable" class="text-caption text-medium-emphasis">
+            <span v-if="item.full && !item.onPlan" class="text-caption text-medium-emphasis">
               Has {{ MAX_PLANS_PER_PRODUCT }} other plans
             </span>
             <span v-else class="text-body-2">{{ item.otherPlans }}</span>
           </template>
 
+          <template #item.data-table-expand="{ item, internalItem, isExpanded, toggleExpand }">
+            <v-btn
+              v-if="item.variantCount && item.selectable"
+              :icon="isExpanded(internalItem) ? 'chevron-up' : 'chevron-down'"
+              variant="text"
+              density="comfortable"
+              size="small"
+              :aria-label="`${isExpanded(internalItem) ? 'Hide' : 'Choose'} variants of ${item.name}`"
+              :aria-expanded="isExpanded(internalItem)"
+              @click="toggleExpand(internalItem)"
+            />
+          </template>
+
+          <template #expanded-row="{ columns, item }">
+            <tr class="spe-table__variants-row">
+              <td :colspan="columns.length">
+                <div class="spe-table__variants" role="group" :aria-label="`Variants of ${item.name}`">
+                  <v-checkbox
+                    v-for="v in variantsOf(item.id)"
+                    :key="v.id"
+                    :model-value="isVariantPicked(item.id, v.id)"
+                    :label="`${v.title} · $${v.price}`"
+                    density="compact"
+                    hide-details
+                    @update:model-value="pickVariant(item.id, v.id, $event)"
+                  />
+                </div>
+              </td>
+            </tr>
+          </template>
+
           <template #no-data>
             <MpEmptyState
-              v-if="view === 'selected' && !selectedIds.length"
-              icon="package"
-              title="No products selected"
-              description="Switch to All products and tick the ones this plan applies to."
-            />
-            <MpEmptyState
-              v-else-if="hasProductFilters"
+              v-if="hasProductFilters"
               icon="search-x"
               title="No products match"
               description="Try a different search or filter."
@@ -776,6 +1022,92 @@ function cancel() {
   display: grid;
   grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
   gap: var(--mp-space-8);
+}
+
+.spe-onplan__count {
+  padding: 2px var(--mp-space-8);
+  border-radius: 999px;
+  background: rgba(var(--v-theme-primary), 0.1);
+  color: rgb(var(--v-theme-primary));
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.spe-onplan__added {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mp-space-4);
+  color: rgb(var(--v-theme-success));
+  font-weight: 600;
+}
+
+.spe-onplan__empty {
+  margin: var(--mp-space-12) 0 0;
+  padding: var(--mp-space-16);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--mp-radius-8);
+}
+
+.spe-onplan__list {
+  list-style: none;
+  margin: var(--mp-space-12) 0 0;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--mp-radius-8);
+}
+
+.spe-onplan__item + .spe-onplan__item {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.spe-onplan__row {
+  display: flex;
+  align-items: center;
+  gap: var(--mp-space-8);
+  padding: var(--mp-space-8) var(--mp-space-8) var(--mp-space-8) var(--mp-space-16);
+}
+
+.spe-onplan__shared {
+  color: rgb(var(--v-theme-warning));
+}
+
+.spe-onplan__variants {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mp-space-4);
+  padding: 0 var(--mp-space-16) var(--mp-space-12);
+}
+
+.spe-addbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mp-space-8);
+  margin: var(--mp-space-16) 0 var(--mp-space-12);
+  padding: var(--mp-space-8) var(--mp-space-8) var(--mp-space-8) var(--mp-space-16);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--mp-radius-8);
+}
+
+.spe-addbar--on {
+  border-color: rgb(var(--v-theme-primary));
+  background: rgba(var(--v-theme-primary), 0.06);
+}
+
+.spe-table__on {
+  padding: 0 var(--mp-space-6);
+  border-radius: 999px;
+  background: rgba(var(--v-theme-success), 0.12);
+  color: rgb(var(--v-theme-success));
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.spe-table__variants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mp-space-4) var(--mp-space-24);
+  padding: var(--mp-space-4) 0 var(--mp-space-8) var(--mp-space-64);
 }
 
 @media (max-width: ($mp-layout-breakpointSplit - 0.02px)) {
