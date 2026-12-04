@@ -6,6 +6,8 @@ import {
   useSellingPlansStore,
 } from '@/stores/useSellingPlans'
 import type { Frequency, ShopperSubscription } from '@/stores/useSellingPlans'
+import { CALM_ID, VARIANT_BAG, VARIANT_CAN } from '@/stores/useSellingPlans'
+import { useSubscriptionOpsStore } from '@/stores/useSubscriptionOps'
 import SubscriptionSheet from './SubscriptionSheet.vue'
 import { ACTION_LABELS, NEW_CARD, cancelAlternative, frequencyOptions } from './subscriptionView'
 import type { SubscriptionAction } from './subscriptionView'
@@ -24,6 +26,7 @@ const emit = defineEmits<{
 }>()
 
 const store = useSellingPlansStore()
+const ops = useSubscriptionOpsStore()
 const settings = computed(() => store.selfService)
 const sheet = ref<InstanceType<typeof SubscriptionSheet> | null>(null)
 const titleId = computed(() => `sub-sheet-${props.sub.id}`)
@@ -57,9 +60,31 @@ const cityError = computed(() => addressTried.value && addressChoice.value === '
 
 const paymentStep = ref<1 | 2>(1)
 
-const cancelStep = ref<1 | 2>(1)
+// Cancel: blocked until the minimum commitment is met; then reason → save offers → confirm.
+const cancelStep = ref<1 | 2 | 3>(1)
 const reason = ref('')
 const alternative = computed(() => cancelAlternative(props.sub, settings.value))
+const blockedUntil = computed(() => (props.action === 'cancel' ? ops.cancelBlockedUntil(props.sub) : null))
+const SAVE_PCT = 15
+const SAVE_ORDERS = 2
+/** "Swap to refill" is offered while the subscription is still on the Can. */
+const canSwapToRefill = computed(() => props.sub.productId === CALM_ID && props.sub.variantId === VARIANT_CAN)
+
+function takeOffer(kind: 'skip' | 'pause' | 'swap' | 'discount'): void {
+  const s = props.sub
+  ops.recordSaved(s, kind === 'discount' ? `${SAVE_PCT}% off` : kind)
+  if (kind === 'skip' || kind === 'pause') {
+    emit('switch', kind)
+    return
+  }
+  if (kind === 'swap') {
+    ops.changeProduct(s.id, CALM_ID, VARIANT_BAG, 'shopper')
+    emit('done', 'Switched to refills. Your next order is a refill bag.' + EMAILED)
+    return
+  }
+  ops.acceptSaveOffer(s.id, SAVE_PCT, SAVE_ORDERS)
+  emit('done', `Thanks for staying. You get ${SAVE_PCT}% off your next ${SAVE_ORDERS} orders.` + EMAILED)
+}
 
 onMounted(() => {
   if (props.action === 'cancel') store.startCancel(props.sub.id)
@@ -102,7 +127,7 @@ const cutoffNote = computed(() => {
 
 // ── Confirm ──
 const title = computed(() => {
-  if (props.action === 'cancel') return cancelStep.value === 1 ? 'Cancel subscription' : 'Confirm cancellation'
+  if (props.action === 'cancel') return blockedUntil.value ? 'You can’t cancel yet' : cancelStep.value === 3 ? 'Confirm cancellation' : 'Cancel subscription'
   if (props.action === 'payment') return paymentStep.value === 1 ? 'Update payment method' : 'Secure payment form'
   if (props.action === 'pause') return 'Pause subscription'
   if (props.action === 'resume') return 'Resume subscription'
@@ -169,12 +194,15 @@ function confirm(): void {
       const hadIssue = s.status === 'payment_issue'
       store.updatePaymentMethod(s.id, NEW_CARD)
       message = hadIssue
-        ? `Payment method updated. We’ll retry your payment on ${formatDate(store.subscriptionById(s.id)?.nextOrderDate ?? '')}.`
+        ? store.subscriptionById(s.id)?.status === 'active'
+          ? 'Card updated. We retried your payment and it went through: your order is on its way.'
+          : `Payment method updated. We’ll retry your payment on ${formatDate(store.subscriptionById(s.id)?.nextOrderDate ?? '')}.`
         : 'Payment method updated.'
       break
     }
     case 'cancel':
       store.cancel(s.id, reason.value || undefined, alternative.value)
+      ops.recordShopperCancel(s)
       message = 'Subscription cancelled. You won’t be charged again.'
       break
   }
@@ -182,12 +210,12 @@ function confirm(): void {
 }
 
 function nextStep(): void {
-  if (props.action === 'cancel') cancelStep.value = 2
+  if (props.action === 'cancel') cancelStep.value = cancelStep.value === 1 ? 2 : 3
   else paymentStep.value = 2
   sheet.value?.focusTitle()
 }
 
-const showPreview = computed(() => !(props.action === 'cancel' && cancelStep.value === 1) && !(props.action === 'payment' && paymentStep.value === 1))
+const showPreview = computed(() => !(props.action === 'cancel' && (cancelStep.value < 3 || blockedUntil.value)) && !(props.action === 'payment' && paymentStep.value === 1))
 </script>
 
 <template>
@@ -273,7 +301,22 @@ const showPreview = computed(() => !(props.action === 'cancel' && cancelStep.val
         </div>
       </template>
 
-      <!-- Cancel, step 1: reason and one alternative -->
+      <!-- Cancel blocked: minimum commitment not met yet -->
+      <template v-else-if="action === 'cancel' && blockedUntil">
+        <div class="sf-sub-offer sf-sub-offer--blocked">
+          <p class="sf-sub-offer__title"><v-icon size="16">lock</v-icon> You can cancel from {{ formatDate(blockedUntil) }}</p>
+          <p class="sf-sub-form__text">
+            Your {{ sub.planLabel }} has a {{ sub.minimumMonths }}-month minimum, which you agreed to at checkout.
+            You can cancel any time after {{ formatDate(blockedUntil) }}.
+          </p>
+          <p v-if="alternative" class="sf-sub-form__text">Need a break before then? You can {{ alternative === 'skip' ? 'skip your next delivery' : 'pause your deliveries' }}.</p>
+          <button v-if="alternative" type="button" class="sf-button sf-button--secondary sf-sub-offer__btn" @click="emit('switch', alternative)">
+            {{ alternative === 'skip' ? 'Skip next delivery' : 'Pause instead' }}
+          </button>
+        </div>
+      </template>
+
+      <!-- Cancel, step 1: reason -->
       <template v-else-if="action === 'cancel' && cancelStep === 1">
         <fieldset class="sf-sub-form__choices">
           <legend>Why are you cancelling? <span class="sf-muted">(optional)</span></legend>
@@ -282,18 +325,28 @@ const showPreview = computed(() => !(props.action === 'cancel' && cancelStep.val
             <span>{{ r }}</span>
           </label>
         </fieldset>
-        <div v-if="alternative" class="sf-sub-offer">
-          <p class="sf-sub-offer__title">{{ alternative === 'skip' ? 'Need fewer deliveries?' : 'Need a break?' }}</p>
-          <p class="sf-sub-form__text">
-            {{ alternative === 'skip' ? 'You can skip your next delivery and keep your discount.' : 'You can pause your deliveries and keep your discount.' }}
-          </p>
-          <button type="button" class="sf-button sf-button--secondary sf-sub-offer__btn" @click="emit('switch', alternative)">
-            {{ alternative === 'skip' ? 'Skip next delivery instead' : 'Pause instead' }}
+      </template>
+
+      <!-- Cancel, step 2: save offers -->
+      <template v-else-if="action === 'cancel' && cancelStep === 2">
+        <p class="sf-sub-form__text">Before you go, would one of these help?</p>
+        <div class="sf-sub-offers">
+          <button v-if="settings.allowSkip && sub.status === 'active'" type="button" class="sf-sub-offer sf-sub-offer--btn" @click="takeOffer('skip')">
+            <strong>Skip your next delivery</strong><span class="sf-muted">Keep your discount and your place.</span>
+          </button>
+          <button v-if="settings.allowPause && sub.status === 'active'" type="button" class="sf-sub-offer sf-sub-offer--btn" @click="takeOffer('pause')">
+            <strong>Pause for a while</strong><span class="sf-muted">Up to {{ settings.maxPauseDeliveries }} deliveries.</span>
+          </button>
+          <button v-if="canSwapToRefill" type="button" class="sf-sub-offer sf-sub-offer--btn" @click="takeOffer('swap')">
+            <strong>Switch to refills</strong><span class="sf-muted">You already have the can. Refills cost less.</span>
+          </button>
+          <button type="button" class="sf-sub-offer sf-sub-offer--btn" @click="takeOffer('discount')">
+            <strong>Stay for {{ SAVE_PCT }}% off</strong><span class="sf-muted">Extra {{ SAVE_PCT }}% off your next {{ SAVE_ORDERS }} orders.</span>
           </button>
         </div>
       </template>
 
-      <!-- Cancel, step 2 -->
+      <!-- Cancel, step 3: confirm -->
       <p v-else-if="action === 'cancel'" class="sf-sub-form__text">
         Cancelling stops all future orders of {{ name }}.<template v-if="reason"> Reason: {{ reason }}.</template>
       </p>
@@ -335,8 +388,9 @@ const showPreview = computed(() => !(props.action === 'cancel' && cancelStep.val
       </section>
 
       <div class="sf-sub-form__actions">
-        <button v-if="(action === 'cancel' && cancelStep === 1) || (action === 'payment' && paymentStep === 1)" type="button" class="sf-button sf-button--block" @click="nextStep">
-          {{ action === 'cancel' ? 'Continue to cancel' : 'Continue to secure form' }}
+        <template v-if="action === 'cancel' && blockedUntil" />
+        <button v-else-if="(action === 'cancel' && cancelStep < 3) || (action === 'payment' && paymentStep === 1)" type="button" class="sf-button sf-button--block" :class="{ 'sf-button--secondary': action === 'cancel' && cancelStep === 2 }" @click="nextStep">
+          {{ action === 'cancel' ? (cancelStep === 1 ? 'Continue' : 'No thanks, continue to cancel') : 'Continue to secure form' }}
         </button>
         <button v-else type="submit" class="sf-button sf-button--block" :class="{ 'sf-sub-danger': action === 'cancel' }" :disabled="unchanged">
           {{ confirmLabel }}
@@ -351,6 +405,32 @@ const showPreview = computed(() => !(props.action === 'cancel' && cancelStep.val
 
 <style scoped src="../storefront-controls.css"></style>
 <style scoped>
+.sf-sub-offers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sf-sub-offer--btn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.sf-sub-offer--btn:hover {
+  border-color: #111;
+}
+
+.sf-sub-offer--blocked .sf-sub-offer__title {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
 /* P4-8 — out of system on purpose: see StorefrontLayout.vue. */
 .sf-sub-form {
   display: flex;

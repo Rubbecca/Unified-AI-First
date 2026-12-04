@@ -4,7 +4,8 @@ import { useRoute } from 'vue-router'
 import { formatMoney, money, parseDecimal } from '@/maropay/money'
 import { useCommerceStore } from '@/stores/useCommerce'
 import { useMaropayStore } from '@/stores/useMaropay'
-import { daysUntil, formatDate, pricePerDelivery, track, upcomingOrders, useSellingPlansStore } from '@/stores/useSellingPlans'
+import { daysUntil, formatDate, track, useSellingPlansStore } from '@/stores/useSellingPlans'
+import { useSubscriptionOpsStore } from '@/stores/useSubscriptionOps'
 import StorefrontAccountNav from './StorefrontAccountNav.vue'
 import StorefrontAnchor from './StorefrontAnchor.vue'
 import { STOREFRONT } from './storefrontContext'
@@ -25,6 +26,7 @@ const storefront = inject(STOREFRONT)!
 const commerce = useCommerceStore()
 useMaropayStore() // rebuilds checkout-created orders after a reload
 const plans = useSellingPlansStore()
+const ops = useSubscriptionOpsStore()
 
 const currency = computed(() => storefront.currency.value)
 const id = computed(() => String(route.params.subscriptionId ?? ''))
@@ -33,6 +35,8 @@ const isMine = computed(() => !!sub.value && plans.shopperSubscriptions.some((s)
 
 onMounted(() => {
   if (isMine.value) track('subscription_portal_viewed', { entry_point: entryPointFrom(route.query.from), subscription_id: id.value })
+  // The card update link in the failed-payment emails lands here and opens the card form.
+  if (isMine.value && route.query.update_card) open.value = 'payment'
 })
 
 const product = computed(() => (sub.value ? commerce.products.find((p) => p.id === sub.value!.productId) : undefined))
@@ -51,10 +55,16 @@ const upcoming = computed(() => {
   const s = sub.value
   if (!s) return []
   const cutoff = plans.selfService.cutoffDays
-  return upcomingOrders(s).map((date, i) => ({
-    date,
+  // After the renewal rules: what each future order will hold (e.g. the can, then refills).
+  return ops.project(s, 4).map((o, i) => ({
+    date: o.date,
     label: i === 0 ? (s.status === 'paused' ? 'Resumes' : 'Next order') : 'Then',
-    preparing: i === 0 && s.status !== 'paused' && daysUntil(date) <= cutoff,
+    preparing: i === 0 && s.status !== 'paused' && daysUntil(o.date) <= cutoff,
+    contents: o.contents,
+    ruleNote: o.ruleNote,
+    addOns: o.addOns,
+    amount: formatMoney(o.total),
+    shipping: formatMoney(o.shipping),
   }))
 })
 
@@ -115,15 +125,16 @@ function done(message: string): void {
               <span class="sf-muted">{{ u.label }}</span>
             </span>
             <span class="sf-subd__what">
-              {{ sub.qty }} × {{ sub.productName }}
+              {{ u.contents }}<template v-for="a in u.addOns" :key="a"> + {{ a }}</template>
+              <span v-if="u.ruleNote" class="sf-subd__rule">Switches to refills from this order</span>
               <span v-if="u.preparing" class="sf-subd__tag">Being prepared · changes apply to the order after</span>
             </span>
-            <span class="sf-subd__amount">{{ pricePerDelivery(sub, currency) }}</span>
+            <span class="sf-subd__amount">{{ u.amount }}<span class="sf-muted sf-subd__ship">incl. {{ u.shipping }} shipping</span></span>
           </li>
         </ol>
         <p class="sf-muted sf-subd__note">
           Changes made {{ plans.selfService.cutoffDays }} days or less before an order apply to the order after it.
-          Charged to {{ sub.paymentMethod }} on each order date. Free shipping to {{ sub.address }}.
+          Charged in {{ sub.currency ?? 'SEK' }} to {{ sub.paymentMethod }} on each order date. Shipping to {{ sub.address }} ({{ ops.shippingLabel(sub.country) }}). Prices include VAT.
         </p>
       </section>
 
@@ -281,6 +292,22 @@ function done(message: string): void {
 .sf-subd__link {
   font-weight: 600;
   text-decoration: underline !important;
+}
+
+.sf-subd__rule {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e0eaff;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sf-subd__ship {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  text-align: right;
 }
 
 .sf-subd__note {

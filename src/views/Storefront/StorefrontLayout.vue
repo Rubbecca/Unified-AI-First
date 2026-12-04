@@ -7,6 +7,9 @@ import { useStoreThemesStore } from '@/stores/useStoreThemes'
 import { useStorefrontStore } from '@/stores/useStorefront'
 import { useStorefrontCartStore } from '@/stores/useStorefrontCart'
 import { useSellingPlansStore } from '@/stores/useSellingPlans'
+import { useSubscriptionOpsStore } from '@/stores/useSubscriptionOps'
+import { PRESENTMENT_CURRENCIES } from '@/stores/subscriptions/currency'
+import StorefrontCartDrawer from './StorefrontCartDrawer.vue'
 import { money } from '@/maropay/money'
 import type { Money } from '@/maropay/money'
 import { storefrontOffer } from '@/maropay/storefront'
@@ -33,6 +36,8 @@ const storefronts = useStorefrontStore()
 const maropay = useMaropayStore()
 const cart = useStorefrontCartStore()
 const sellingPlans = useSellingPlansStore()
+// Subscription operations: renewal rules hook into sign-ups made at checkout.
+const ops = useSubscriptionOpsStore()
 
 const accountId = computed(() => String(route.params.accountId ?? '2000290'))
 const channelId = computed(() => String(route.params.channelId ?? ''))
@@ -52,8 +57,13 @@ function link(href: string): string {
 
 const channel = computed(() => found.value!)
 const theme = computed(() => (found.value ? themes.themeForChannel(found.value.id) : undefined))
-const chrome = computed(() => storefronts.chromeFor(channel.value))
-const currency = computed(() => maropay.account?.currency ?? 'USD')
+// pilot build: the demo store reads as Northleaf Nutrition.
+const chrome = computed(() => ({ ...storefronts.chromeFor(channel.value), wordmark: 'Northleaf Nutrition', wordmarkIcon: '' }))
+// pilot build: the store's base currency is SEK; shoppers pick one of 13 presentment currencies.
+const currency = computed(() => ops.shopperCurrency)
+function setCurrency(code: string): void {
+  ops.setShopperCurrency(code, cart.carts)
+}
 
 function offerFor(amount: Money) {
   return storefrontOffer(maropay.state, channelId.value, amount)
@@ -143,6 +153,12 @@ function subscribe(): void {
         </StorefrontAnchor>
 
         <div class="sf-tools">
+          <label class="sf-currency">
+            <span class="d-sr-only">Currency</span>
+            <select :value="currency" class="sf-currency__select" @change="setCurrency(($event.target as HTMLSelectElement).value)">
+              <option v-for="c in PRESENTMENT_CURRENCIES" :key="c.code" :value="c.code">{{ c.code }}</option>
+            </select>
+          </label>
           <form class="sf-search" role="search" @submit.prevent="search">
             <input v-model="query" type="search" :placeholder="chrome.searchPlaceholder" :aria-label="chrome.searchPlaceholder">
             <button type="submit" class="sf-search__go" aria-label="Search">
@@ -183,6 +199,7 @@ function subscribe(): void {
     <div class="sf-body">
       <RouterView />
     </div>
+    <StorefrontCartDrawer />
 
     <footer v-if="!minimal && (chrome.footerColumns.length || chrome.newsletter || chrome.copyright || footerMarks.length)" class="sf-foot">
       <div v-if="chrome.footerColumns.length || chrome.newsletter" class="sf-foot__grid">
@@ -323,6 +340,16 @@ function subscribe(): void {
   gap: 6px;
   font-size: 14px;
   font-weight: 500;
+}
+
+.sf-currency__select {
+  height: 32px;
+  padding: 0 6px;
+  border: 1px solid var(--sf-input-border, #c9c9c9);
+  border-radius: 6px;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .sf-cart-link {

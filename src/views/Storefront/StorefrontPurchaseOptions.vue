@@ -69,8 +69,12 @@ export function defaultChoiceKey(choices: PurchaseChoice[], settings: Pick<Purch
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { formatMoney, parseDecimal, zero } from '@/maropay/money'
+import { formatMoney, money, parseDecimal, zero } from '@/maropay/money'
+import type { Money } from '@/maropay/money'
 import { discountedMoney, track, useSellingPlansStore } from '@/stores/useSellingPlans'
+import { fromBase } from '@/stores/subscriptions/currency'
+import { useSubscriptionOpsStore } from '@/stores/useSubscriptionOps'
+import type { WidgetConfig } from '@/stores/useSubscriptionOps'
 import StorefrontAnchor from './StorefrontAnchor.vue'
 
 // Subscribe and save on the product page (PRD: the PDP "Purchase options"
@@ -89,12 +93,20 @@ const props = defineProps<{
   /** One-time unit price (variant price when there is one), decimal string. */
   price: string
   currency: string
+  /** The widget configuration this product uses (the pilot merchant has 5); overrides the store-wide block settings. */
+  config?: WidgetConfig
 }>()
 
 const choice = defineModel<SubscriptionChoice | null>({ required: true })
+/** Quantity upsell: the shopper takes 2 per delivery for an extra discount. */
+const upsell = defineModel<boolean>('upsell', { default: false })
 
 const store = useSellingPlansStore()
-const settings = computed(() => store.blockSettings)
+const ops = useSubscriptionOpsStore()
+const settings = computed(() => ({
+  ...store.blockSettings,
+  ...(props.config ? { widgetStyle: props.config.style, defaultSelection: props.config.defaultSelection } : {}),
+}))
 /** Block style from the builder: cards (default), plain radio buttons, or one dropdown. */
 const widgetStyle = computed(() => settings.value.widgetStyle ?? 'cards')
 const hasSubscriptions = computed(() => store.shopperSubscriptions.some((s) => s.status !== 'cancelled'))
@@ -154,9 +166,46 @@ function select(key: string): void {
   })
 }
 
+/**
+ * A plan with a fixed quantity is priced per delivery (3 × unit − discount),
+ * unless the merchant set a delivery price (the pilot merchant's 880 kr on the 3-month supply).
+ */
+function deliveryMoneyOf(c: PurchaseChoice): Money | null {
+  if (!c.plan || !c.option) return null
+  const override = store.priceOverrideFor(props.productId, c.plan.id, props.variantId)
+  if (override) return parseDecimal(fromBase(override, props.currency), props.currency)
+  const qty = c.plan.quantity ?? 1
+  if (qty <= 1) return null
+  const unit = discountedMoney(props.price, c.option.discountPct, props.currency)
+  return money(unit.amount * qty, props.currency)
+}
+
 function priceOf(c: PurchaseChoice): string {
+  const delivery = deliveryMoneyOf(c)
+  if (delivery) return formatMoney(delivery)
   return c.option ? formatMoney(discountedMoney(props.price, c.option.discountPct, props.currency)) : formatMoney(oneTimePrice.value)
 }
+
+/** "Was" price for the choice: one-time price × the plan's quantity. */
+function wasOf(c: PurchaseChoice): string {
+  const qty = c.plan?.quantity ?? 1
+  return formatMoney(money(oneTimePrice.value.amount * qty, props.currency))
+}
+
+function perLabel(c: PurchaseChoice): string {
+  const qty = c.plan?.quantity ?? 1
+  return qty > 1 ? `per delivery of ${qty}` : ''
+}
+
+const renewsAs = computed(() => {
+  const c = selected.value
+  if (!c?.plan || props.config?.showRenewsAs === false) return ''
+  return ops.renewsAsForChoice(props.productId, props.variantId, c.plan, upsell.value ? 2 : 1)
+})
+
+/** Upsell offered on single-quantity plans only. */
+const showUpsell = computed(() => !!props.config?.quantityUpsell && !!selected.value?.plan && (selected.value.plan.quantity ?? 1) === 1)
+watch(showUpsell, (on) => { if (!on) upsell.value = false })
 
 /** Dropdown text: "Deliver every 3 months · save 30% · $20.30". */
 function dropdownText(c: PurchaseChoice): string {
@@ -187,7 +236,10 @@ function dropdownText(c: PurchaseChoice): string {
       </label>
 
       <template v-for="g in groups" :key="g.plan.id">
-        <p class="sf-po__group">{{ optionLabel(g.plan) }}</p>
+        <p class="sf-po__group">
+          {{ optionLabel(g.plan) }}
+          <span v-if="config?.badge && g.plan === plans[plans.length - 1] && plans.length > 1" class="sf-po__badge">{{ config.badge }}</span>
+        </p>
         <label v-for="c in g.choices" :key="c.key" class="sf-po__card" :class="{ 'is-selected': selectedKey === c.key }">
           <input type="radio" name="sf-po" :value="c.key" :checked="selectedKey === c.key" @change="select(c.key)">
           <span class="sf-po__label">
@@ -195,12 +247,23 @@ function dropdownText(c: PurchaseChoice): string {
             <span v-if="c.option?.discountPct" class="sf-po__save">Save {{ c.option.discountPct }}%</span>
           </span>
           <span class="sf-po__price">
-            <s v-if="c.option?.discountPct" class="sf-muted sf-po__was"><span class="d-sr-only">Was </span>{{ formatMoney(oneTimePrice) }}</s>
+            <s v-if="c.option?.discountPct" class="sf-muted sf-po__was"><span class="d-sr-only">Was </span>{{ wasOf(c) }}</s>
             {{ priceOf(c) }}
+            <span v-if="perLabel(c)" class="sf-muted sf-po__per">{{ perLabel(c) }}</span>
           </span>
         </label>
       </template>
     </div>
+
+    <p v-if="renewsAs" class="sf-po__renews" aria-live="polite">
+      <v-icon size="14" aria-hidden="true">repeat</v-icon>
+      <span><strong>Renews as:</strong> {{ renewsAs }}</span>
+    </p>
+
+    <label v-if="showUpsell" class="sf-po__upsell">
+      <input v-model="upsell" type="checkbox">
+      <span>Get <strong>2 per delivery</strong> and save an extra {{ config?.upsellExtraPct }}%</span>
+    </label>
 
     <p v-if="settings.policyText || settings.termsUrl || hasSubscriptions" class="sf-po__policy sf-muted">
       <v-icon size="14" aria-hidden="true">refresh-cw</v-icon>
@@ -221,6 +284,49 @@ function dropdownText(c: PurchaseChoice): string {
 <style scoped src="./storefront-controls.css"></style>
 <style scoped>
 /* P4-8 — out of system on purpose: see StorefrontLayout.vue. */
+.sf-po__renews {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f1f5ff;
+  color: #1e3a8a;
+  font-size: 13px;
+}
+
+.sf-po__renews .v-icon {
+  margin-top: 2px;
+}
+
+.sf-po__upsell {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px dashed #c9c9c9;
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.sf-po__badge {
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #111;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.sf-po__per {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+}
+
 .sf-po {
   display: flex;
   flex-direction: column;

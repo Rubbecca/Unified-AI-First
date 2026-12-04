@@ -1,3 +1,4 @@
+import { fromBase } from '@/stores/subscriptions/currency'
 import { parseDecimal, zero } from '@/maropay/money'
 import type { Money } from '@/maropay/money'
 import type { Product } from '@/stores/useCommerce'
@@ -43,8 +44,9 @@ export function relatedProducts(products: Product[], product: Product, count = 4
   return storefrontProducts(products).filter((p) => p.id !== product.id && p.category === product.category).slice(0, count)
 }
 
+/** Catalogue prices are held in SEK (the store currency); shown in the shopper's currency. */
 export function priceOf(product: Product, currency: string): Money {
-  return parseDecimal(product.price, currency) ?? zero(currency)
+  return parseDecimal(fromBase(product.price, currency), currency) ?? zero(currency)
 }
 
 export function inStock(product: Product): boolean {

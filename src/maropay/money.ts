@@ -19,7 +19,7 @@ export interface Money {
 
 /** Minor-unit exponents that differ from the default of 2, plus the common 2s for clarity. */
 export const CURRENCY_EXPONENTS: Readonly<Record<string, number>> = {
-  USD: 2, EUR: 2, GBP: 2, CAD: 2, AUD: 2, NZD: 2,
+  USD: 2, EUR: 2, GBP: 2, CAD: 2, AUD: 2, NZD: 2, SEK: 2,
   JPY: 0, KRW: 0,
   KWD: 3, BHD: 3,
 }
@@ -136,6 +136,13 @@ export function applyRate(base: Money, rate: RateCard): Money {
 /** Display string via Intl; negatives render with a leading minus ("-$12.50"). */
 export function formatMoney(m: Money, locale = 'en-US'): string {
   const exp = exponentOf(m.currency)
+  // Krona reads the Swedish way ("880 kr", "837,90 kr"), whole amounts without öre.
+  if (m.currency === 'SEK' && locale === 'en-US') {
+    const whole = m.amount % 10 ** exp === 0
+    return new Intl.NumberFormat('sv-SE', {
+      style: 'currency', currency: 'SEK', minimumFractionDigits: whole ? 0 : exp, maximumFractionDigits: exp,
+    }).format(m.amount / 10 ** exp)
+  }
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency: m.currency,

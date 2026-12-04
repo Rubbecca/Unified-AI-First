@@ -12,6 +12,8 @@ import { useMaropayStore } from '@/stores/useMaropay'
 import { DEMO_SHOPPER, addInterval, deliveredLabel, formatDate, frequencyLabel, newSubscriptionId, today, track, useSellingPlansStore } from '@/stores/useSellingPlans'
 import type { ShopperSubscription } from '@/stores/useSellingPlans'
 import { MAX_QTY, lineTotal, useStorefrontCartStore } from '@/stores/useStorefrontCart'
+import { COUNTRIES as SHIP_COUNTRIES, fromBase } from '@/stores/subscriptions/currency'
+import { useSubscriptionOpsStore } from '@/stores/useSubscriptionOps'
 import StorefrontAnchor from './StorefrontAnchor.vue'
 import StorefrontCardFields from './StorefrontCardFields.vue'
 import StorefrontCheckoutSheet from './StorefrontCheckoutSheet.vue'
@@ -38,6 +40,7 @@ const maropay = useMaropayStore()
 const commerce = useCommerceStore()
 const cart = useStorefrontCartStore()
 const sellingPlans = useSellingPlansStore()
+const ops = useSubscriptionOpsStore()
 
 const channelId = computed(() => storefront.channel.value.id)
 const accountId = computed(() => String(route.params.accountId ?? '2000290'))
@@ -64,7 +67,7 @@ const buyNow = computed(() => {
   return {
     product,
     name: variant ? `${product.name} (${variant.title})` : product.name,
-    price: variant?.price || product.price,
+    price: fromBase(variant?.price || product.price, currency.value),
     qty: Math.min(MAX_QTY, Math.max(1, Math.floor(Number(query('qty')) || 1))),
   }
 })
@@ -80,6 +83,8 @@ const lineItems = computed<CheckoutLineItem[]>(() => (buyNow.value
         planId: l.subscription.planId, planLabel: l.subscription.planLabel, frequency: { ...l.subscription.frequency },
         discountPct: l.subscription.discountPct, unitPriceBefore: l.subscription.unitPriceBefore, unitPriceAfter: l.subscription.unitPriceAfter,
         sequence: 1,
+        baseUnitPrice: l.subscription.baseUnitPrice, quantityPerDelivery: l.subscription.quantityPerDelivery,
+        firstBox: l.subscription.firstBox, renewsAs: l.subscription.renewsAs,
       },
     } : {}),
   }))))
@@ -101,8 +106,10 @@ function createSubscriptions(): void {
     const sub = l.subscription!
     return {
       id: sub.subscriptionId, productId: sub.productId, productName: sub.productName, variantId: sub.variantId, variantTitle: sub.variantTitle, qty: l.qty,
-      sub: { purchaseType: 'subscription', planId: sub.planId, planLabel: sub.planLabel, frequency: sub.frequency, discountPct: sub.discountPct, unitPriceBefore: sub.unitPriceBefore, unitPriceAfter: sub.unitPriceAfter },
+      sub: { purchaseType: 'subscription', planId: sub.planId, planLabel: sub.planLabel, frequency: sub.frequency, discountPct: sub.discountPct, unitPriceBefore: sub.unitPriceBefore, unitPriceAfter: sub.unitPriceAfter,
+        baseUnitPrice: sub.baseUnitPrice, quantityPerDelivery: sub.quantityPerDelivery, firstBox: sub.firstBox, renewsAs: sub.renewsAs },
       customer: s.customer, address: addressLine.value, paymentMethod: s.cardLabel ?? s.methodLabel, orderNumber: s.order?.orderNumber,
+      currency: currency.value, country: countryCode.value,
     }
   }))
   createdSubs.value = lines.map((l) => sellingPlans.subscriptionById(l.subscription!.subscriptionId)).filter((x): x is ShopperSubscription => !!x)
@@ -138,21 +145,33 @@ const subLabels = computed(() => shownLines.value.map((l) => (l.subscription ? `
 const recurring = computed(() => shownLines.value.filter((l) => l.subscription).map((l) => {
   const sub = l.subscription!
   const unit = parseDecimal(sub.unitPriceAfter, currency.value) ?? money(0, currency.value)
+  // A renewal can differ from the first order (renewal rules: the can, then refills).
+  const qpd = sub.quantityPerDelivery ?? 1
+  const renewal = ops.renewalMoneyFor(sub.productId, sub.variantId, sub.planId, sub.discountPct, qpd > 1 ? qpd : l.qty, currency.value)
+  // Shipping is charged on recurring orders (live rate, else the zone rate), in the shopper's currency.
+  const shipSek = ops.shippingSek(countryCode.value, renewal.items)
   return {
     key: `${sub.productId}-${sub.variantId ?? 0}-${sub.planId}`,
     name: l.product,
     qty: l.qty,
     every: frequencyLabel(sub.frequency),
     next: formatDate(addInterval(today(), sub.frequency)),
-    amount: formatMoney(money(unit.amount * l.qty, currency.value)),
+    amount: sub.baseUnitPrice ? formatMoney(renewal.money) : formatMoney(money(unit.amount * l.qty, currency.value)),
+    renewsAs: sub.renewsAs ?? '',
+    shipping: formatMoney(parseDecimal(fromBase(shipSek, currency.value), currency.value) ?? money(0, currency.value)),
+    shippingLabel: ops.shippingLabel(countryCode.value),
   }
 }))
 
 /** How much the subscription discount takes off this order. */
 const savings = computed(() => sum(shownLines.value.filter((l) => l.subscription).map((l) => {
-  const before = parseDecimal(l.subscription!.unitPriceBefore, currency.value) ?? money(0, currency.value)
-  const after = parseDecimal(l.subscription!.unitPriceAfter, currency.value) ?? money(0, currency.value)
-  return money((before.amount - after.amount) * l.qty, currency.value)
+  const sub = l.subscription!
+  const before = parseDecimal(sub.unitPriceBefore, currency.value) ?? money(0, currency.value)
+  // A delivery line (fixed quantity, one line per delivery) is priced per delivery, not per item.
+  const perDelivery = (sub.quantityPerDelivery ?? 1) > 1 && l.price !== sub.unitPriceAfter
+  const units = perDelivery ? sub.quantityPerDelivery! * l.qty : l.qty
+  const paid = lineTotal(l, currency.value)
+  return money(Math.max(0, before.amount * units - paid.amount), currency.value)
 }), currency.value))
 
 function iconFor(line: CheckoutLineItem): string {
@@ -167,8 +186,18 @@ const editHref = computed(() => (buyNow.value ? `/products/${productHandle(buyNo
 
 const contact = reactive({ email: 'ava.brown@example.com', news: false, createAccount: false })
 const delivery = ref<'ship' | 'pickup'>('ship')
-const address = reactive({ firstName: 'Ava', lastName: 'Brown', address1: '200 Market Street', city: 'San Francisco', region: 'CA', postcode: '94105', country: 'United States' })
-const COUNTRIES = ['United States', 'Canada', 'Australia', 'New Zealand', 'United Kingdom']
+const address = reactive({ firstName: 'Elsa', lastName: 'Lindqvist', address1: 'Storgatan 12', city: 'Stockholm', region: '', postcode: '114 51', country: 'Sweden' })
+// The pilot merchant ships to all countries; the demo lists the ones with a shipping zone.
+const COUNTRIES = SHIP_COUNTRIES.map((c) => c.name)
+/** The delivery country's ISO code: picks the shipping zone for recurring orders. */
+const countryCode = computed(() => SHIP_COUNTRIES.find((c) => c.name === address.country)?.code ?? 'SE')
+// Shopping in another currency: start from a country that uses it (EUR → Germany).
+watch(() => storefront.currency.value, (cur) => {
+  const current = SHIP_COUNTRIES.find((c) => c.name === address.country)
+  if (current?.currency === cur) return
+  const match = SHIP_COUNTRIES.find((c) => c.currency === cur)
+  if (match) address.country = match.name
+}, { immediate: true })
 const card = ref<CardInput>({ number: '4242 4242 4242 4242', expiry: '12 / 30', cvc: '123' })
 
 // Signed in: the shopper's own email and saved addresses. A guest with a
@@ -180,7 +209,8 @@ function fillAddress(line: string): void {
     ? [line.split(', ').slice(0, 2).join(', '), ...line.split(', ').slice(2)]
     : line.split(', ')
   const [region = '', postcode = ''] = regionZip.split(' ')
-  Object.assign(address, { address1: street, city, region, postcode, country: 'United States' })
+  // The pilot merchant demo: the saved address's country follows the shopper's currency (SEK → Sweden, EUR → Germany).
+  Object.assign(address, { address1: street, city, region, postcode, country: SHIP_COUNTRIES.find((c) => c.currency === storefront.currency.value)?.name ?? 'Sweden' })
 }
 watch(signedIn, (isIn) => {
   if (!isIn) return
@@ -616,6 +646,7 @@ const storePaymentsHref = computed(() => router.resolve({ name: MAROPAY_STORE_RO
               <span class="sf-co__line-name">
                 {{ line.product }}<span class="sr-only">, quantity {{ line.qty }}</span>
                 <span v-if="subLabels[index]" class="sf-co__line-sub"><v-icon size="12" aria-hidden="true">repeat</v-icon> {{ subLabels[index] }}</span>
+                <span v-if="line.subscription?.firstBox && (line.subscription?.quantityPerDelivery ?? 1) > 1" class="sf-co__line-sub">First box: {{ line.subscription.firstBox }}</span>
               </span>
               <span>{{ formatMoney(lineTotal(line, currency)) }}</span>
             </li>
@@ -633,11 +664,13 @@ const storePaymentsHref = computed(() => router.resolve({ name: MAROPAY_STORE_RO
                 <span class="sf-co__recurring-what">
                   <span>{{ r.name }}<template v-if="r.qty > 1"> × {{ r.qty }}</template></span>
                   <span class="sf-muted">{{ r.every.replace(/^e/, 'E') }} · next {{ r.next }}</span>
+                  <span v-if="r.renewsAs" class="sf-co__renews"><strong>Renews as:</strong> {{ r.renewsAs }}</span>
+                  <span class="sf-muted">+ {{ r.shipping }} shipping per order ({{ r.shippingLabel }})</span>
                 </span>
                 <span class="sf-co__recurring-amount">{{ r.amount }}</span>
               </li>
             </ul>
-            <p class="sf-muted sf-co__recurring-note">Includes your subscription discount. Free shipping. Skip, pause or cancel any time.</p>
+            <p class="sf-muted sf-co__recurring-note">Includes your subscription discount. Prices include VAT. Charged in {{ currency }}. Skip or pause any time; cancel after any minimum period.</p>
           </section>
         </aside>
       </div>
@@ -1103,6 +1136,11 @@ legend.sf-co__step-title {
   border-top: 1px solid #e3e3e0;
   font-size: 18px;
   font-weight: 700;
+}
+
+.sf-co__renews {
+  color: #1e3a8a;
+  font-size: 12px;
 }
 
 .sf-co__currency {

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { formatMoney } from '@/maropay/money'
 import { formatDate, frequencyLabel, pricePerDelivery } from '@/stores/useSellingPlans'
 import type { ShopperSubscription } from '@/stores/useSellingPlans'
+import { useSubscriptionOpsStore } from '@/stores/useSubscriptionOps'
 import StorefrontAnchor from '../StorefrontAnchor.vue'
 import { ACTION_LABELS, STATUS_LABELS } from './subscriptionView'
 import type { SubscriptionAction } from './subscriptionView'
@@ -22,6 +24,10 @@ const props = defineProps<{
   detailHref?: string
 }>()
 const emit = defineEmits<{ act: [action: SubscriptionAction] }>()
+const ops = useSubscriptionOpsStore()
+const renewsAs = computed(() => ops.renewsAsFor(props.sub))
+const nextOrder = computed(() => (props.sub.status === 'cancelled' ? undefined : ops.project(props.sub, 1)[0]))
+const blockedUntil = computed(() => ops.cancelBlockedUntil(props.sub))
 
 const available = computed(() => props.productHref !== null)
 const titleId = computed(() => `sub-title-${props.sub.id}`)
@@ -56,28 +62,45 @@ function formatAt(iso: string): string {
           <span class="sf-sub-badge" :class="`sf-sub-badge--${sub.status}`">{{ statusText }}</span>
         </div>
         <p class="sf-sub-card__meta sf-muted">
-          <template v-if="sub.variantTitle">{{ sub.variantTitle }} · </template>Qty {{ sub.qty }} · {{ sub.planLabel }}
+          {{ sub.planLabel }}<template v-if="sub.currency && sub.currency !== 'SEK'"> · charged in {{ sub.currency }}</template>
         </p>
         <p v-if="!available" class="sf-sub-card__unavailable">No longer available. You can cancel this subscription.</p>
 
         <dl class="sf-sub-card__facts">
           <div><dt>Delivered</dt><dd>{{ frequencyLabel(sub.frequency) }}</dd></div>
-          <div><dt>Price per delivery</dt><dd>{{ pricePerDelivery(sub, currency) }} <span class="sf-muted">({{ sub.discountPct }}% off)</span></dd></div>
+          <div><dt>Price per delivery</dt><dd>{{ nextOrder ? formatMoney(nextOrder.goods) : pricePerDelivery(sub, currency) }} <span class="sf-muted">({{ sub.discountPct }}% off<template v-if="sub.saveOffer?.ordersLeft"> + {{ sub.saveOffer.pct }}% for {{ sub.saveOffer.ordersLeft }} more</template>)</span></dd></div>
+          <div v-if="nextOrder"><dt>Next order holds</dt><dd>{{ nextOrder.contents }} <span class="sf-muted">· {{ formatMoney(nextOrder.total) }} incl. shipping</span></dd></div>
+          <div v-if="sub.minimumMonths && sub.status !== 'cancelled'"><dt>Minimum</dt><dd>{{ sub.minimumMonths }} months<template v-if="blockedUntil"> · cancel from {{ formatDate(blockedUntil) }}</template><template v-else> · met</template></dd></div>
           <div v-if="sub.status === 'cancelled'"><dt>Cancelled</dt><dd>{{ sub.cancelledAt ? formatAt(sub.cancelledAt) : '—' }}</dd></div>
           <div v-else><dt>{{ sub.status === 'paused' ? 'Resumes' : 'Next order' }}</dt><dd>{{ formatDate(sub.nextOrderDate) }}</dd></div>
           <div v-if="sub.followingOrderDate && sub.status !== 'cancelled'"><dt>{{ sub.pausedDeliveriesLeft ? 'Then resumes' : 'Then' }}</dt><dd>{{ formatDate(sub.followingOrderDate) }}</dd></div>
           <div v-if="sub.status !== 'cancelled'"><dt>Deliver to</dt><dd>{{ sub.address }}</dd></div>
           <div v-if="sub.status !== 'cancelled'"><dt>Pay with</dt><dd>{{ sub.paymentMethod }}</dd></div>
         </dl>
+        <p v-if="renewsAs" class="sf-sub-card__renews"><v-icon size="14" aria-hidden="true">repeat</v-icon> <strong>Renews as:</strong> {{ renewsAs }}</p>
+        <StorefrontAnchor v-if="sub.status === 'cancelled'" :href="`/account/subscriptions/${sub.id}/reactivate`" class="sf-sub-card__detail">
+          Restart this subscription <v-icon size="14" aria-hidden="true">arrow-right</v-icon>
+        </StorefrontAnchor>
         <StorefrontAnchor v-if="detailHref" :href="detailHref" class="sf-sub-card__detail">
           Upcoming orders and order history <v-icon size="14" aria-hidden="true">arrow-right</v-icon>
         </StorefrontAnchor>
       </div>
     </div>
 
-    <div v-if="sub.status === 'payment_issue'" class="sf-sub-card__alert">
+    <div v-if="sub.blockedReason && sub.status !== 'cancelled'" class="sf-sub-card__alert">
       <v-icon size="18">circle-alert</v-icon>
-      <span>Your last payment didn’t go through. Update your payment method to keep your deliveries coming.</span>
+      <span>{{ sub.variantTitle ?? 'This item' }} is no longer sold, so we can’t send your next order. We’ve let the store know; they’ll be in touch to switch it.</span>
+    </div>
+    <div v-else-if="sub.status === 'payment_issue' && sub.recovery?.state === 'hard_decline'" class="sf-sub-card__alert">
+      <v-icon size="18">circle-alert</v-icon>
+      <span><strong>Your card can’t be used any more.</strong> Your bank declined it permanently, so we won’t try it again. Add a new card to restart your deliveries.</span>
+    </div>
+    <div v-else-if="sub.status === 'payment_issue'" class="sf-sub-card__alert">
+      <v-icon size="18">circle-alert</v-icon>
+      <span>Your last payment didn’t go through.<template v-if="sub.recovery?.nextRetryDate"> We’ll try again on {{ formatDate(sub.recovery.nextRetryDate) }} (attempt {{ sub.recovery.attempts + 1 }}).</template> Update your card and we’ll retry straight away.</span>
+    </div>
+    <div v-else-if="sub.recovery?.state === 'recovered'" class="sf-sub-card__ok">
+      <v-icon size="16">circle-check</v-icon><span>Payment recovered {{ sub.recovery.recoveredAt ? `on ${formatAt(sub.recovery.recoveredAt)}` : '' }}.</span>
     </div>
 
     <div v-if="actions.length" class="sf-sub-card__actions">
@@ -107,6 +130,23 @@ function formatAt(iso: string): string {
 <style scoped src="../storefront-controls.css"></style>
 <style scoped>
 /* P4-8 — out of system on purpose: see StorefrontLayout.vue. */
+.sf-sub-card__renews {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f1f5ff;
+  color: #1e3a8a;
+  font-size: 13px;
+}
+
+.sf-sub-card__ok {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: #1d5b2a;
+  font-size: 13px;
+}
+
 .sf-sub-card {
   display: flex;
   flex-direction: column;

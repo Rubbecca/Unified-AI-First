@@ -88,13 +88,15 @@ function checkout(express?: string): void {
                   {{ line.subscription.planLabel }} · {{ deliveredLabel(line.subscription.frequency) }}
                 </span>
                 <span>
-                  <s class="sf-muted"><span class="d-sr-only">Was </span>{{ formatMoney(lineTotal({ price: line.subscription.unitPriceBefore, qty: 1 }, currency)) }}</s>
-                  {{ formatMoney(lineTotal({ price: line.price, qty: 1 }, currency)) }} each
+                  <s class="sf-muted"><span class="d-sr-only">Was </span>{{ formatMoney(lineTotal({ price: line.subscription.unitPriceBefore, qty: line.subscription.deliveryPrice ? (line.subscription.quantityPerDelivery ?? 1) : 1 }, currency)) }}</s>
+                  {{ formatMoney(lineTotal({ price: line.price, qty: 1 }, currency)) }} {{ line.subscription.deliveryPrice ? 'per delivery' : 'each' }}
                 </span>
+                <span v-if="line.subscription.renewsAs" class="sf-cart__renews"><strong>Renews as:</strong> {{ line.subscription.renewsAs }}</span>
               </template>
               <span v-else class="sf-muted">{{ formatMoney(lineTotal({ price: line.price, qty: 1 }, currency)) }} each</span>
             </div>
-            <div class="sf-qty sf-qty--sm" role="group" :aria-label="`Quantity of ${line.name}`">
+            <div v-if="line.subscription?.deliveryPrice" class="sf-muted sf-cart__fixed">1 delivery</div>
+            <div v-else class="sf-qty sf-qty--sm" role="group" :aria-label="`Quantity of ${line.name}`">
               <button type="button" :aria-label="`Decrease quantity of ${line.name}`" @click="setQty(line, line.qty - 1)">
                 <v-icon size="14">minus</v-icon>
               </button>
@@ -150,6 +152,16 @@ function checkout(express?: string): void {
 
 <style scoped src="./storefront-controls.css"></style>
 <style scoped>
+.sf-cart__renews {
+  color: #1e3a8a;
+  font-size: 13px;
+}
+
+.sf-cart__fixed {
+  grid-area: qty;
+  font-size: 13px;
+}
+
 /* P4-8 — out of system on purpose: see StorefrontLayout.vue. */
 .sf-cart {
   max-width: 1200px;

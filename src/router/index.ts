@@ -122,6 +122,25 @@ const routes: RouteRecordRaw[] = [
   // Subscribe and save: selling plans (PRD: Recurring product purchase - subscription management).
   { path: '/commerce/:accountId/subscription-plans/new', name: 'SellingPlanNew', component: () => import('@/views/Products/SellingPlanEditor.vue'), meta: { ...sharedCommerceGate, builderShell: true } },
   { path: '/commerce/:accountId/subscription-plans/:planId/edit', name: 'SellingPlanEdit', component: () => import('@/views/Products/SellingPlanEditor.vue'), meta: { ...sharedCommerceGate, builderShell: true } },
+  // Subscriptions operations (pilot merchant / Recharge parity build): rules, subscribers, renewals, recovery, migration.
+  {
+    path: '/commerce/:accountId/subscriptions',
+    component: () => import('@/views/Subscriptions/SubscriptionsHub.vue'),
+    meta: sharedCommerceGate,
+    children: [
+      { path: '', name: 'SubsOverview', component: () => import('@/views/Subscriptions/SubsOverview.vue') },
+      { path: 'subscribers', name: 'SubsSubscribers', component: () => import('@/views/Subscriptions/SubsSubscribers.vue') },
+      { path: 'subscribers/:subscriptionId', name: 'SubsSubscriberDetail', component: () => import('@/views/Subscriptions/SubsSubscriberDetail.vue') },
+      { path: 'rules', name: 'SubsRules', component: () => import('@/views/Subscriptions/SubsRules.vue') },
+      { path: 'rules/new', name: 'SubsRuleNew', component: () => import('@/views/Subscriptions/SubsRuleEditor.vue') },
+      { path: 'rules/:ruleId', name: 'SubsRuleEdit', component: () => import('@/views/Subscriptions/SubsRuleEditor.vue') },
+      { path: 'simulator', name: 'SubsSimulator', component: () => import('@/views/Subscriptions/SubsSimulator.vue') },
+      { path: 'messages', name: 'SubsMessages', component: () => import('@/views/Subscriptions/SubsMessages.vue') },
+      { path: 'migration', name: 'SubsMigration', component: () => import('@/views/Subscriptions/SubsMigration.vue') },
+      { path: 'settings', name: 'SubsSettings', component: () => import('@/views/Subscriptions/SubsSettings.vue') },
+      { path: 'more', name: 'SubsMore', component: () => import('@/views/Subscriptions/SubsMore.vue') },
+    ],
+  },
   { path: '/commerce/:accountId/subscription-plans', name: 'SellingPlans', component: () => import('@/views/Products/SellingPlans.vue'), meta: sharedCommerceGate },
   { path: '/commerce/:accountId/price-lists', name: 'PriceLists', component: () => import('@/views/Products/PriceLists.vue'), meta: sharedCommerceGate },
   { path: '/commerce/:accountId/price-lists/new', name: 'PriceListNew', component: () => import('@/views/Products/PriceListEditor.vue'), meta: sharedCommerceGate },
@@ -291,6 +310,7 @@ const routes: RouteRecordRaw[] = [
       // The shopper's account: My subscriptions (signed in as the demo shopper).
       { path: 'account', redirect: (to) => ({ name: 'StorefrontSubscriptions', params: to.params }) },
       { path: 'account/subscriptions', name: 'StorefrontSubscriptions', component: () => import('@/views/Storefront/StorefrontSubscriptions.vue') },
+      { path: 'account/subscriptions/:subscriptionId/reactivate', name: 'StorefrontReactivate', component: () => import('@/views/Storefront/StorefrontReactivate.vue') },
       { path: 'account/subscriptions/:subscriptionId', name: 'StorefrontSubscriptionDetail', component: () => import('@/views/Storefront/StorefrontSubscriptionDetail.vue') },
       { path: 'account/orders', name: 'StorefrontOrders', component: () => import('@/views/Storefront/StorefrontOrders.vue') },
       { path: 'cart-page', name: 'StorefrontCart', component: () => import('@/views/Storefront/StorefrontCart.vue') },

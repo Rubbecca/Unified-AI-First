@@ -4,7 +4,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { formatMoney, money, parseDecimal, zero } from '@/maropay/money'
 import { useCommerceStore } from '@/stores/useCommerce'
 import type { ProductVariant } from '@/stores/useCommerce'
-import { MAX_PLANS_PER_PRODUCT, discountedMoney, frequencyLabel, track, useSellingPlansStore } from '@/stores/useSellingPlans'
+import { MAX_PLANS_PER_PRODUCT, STARTER_KIT_ID, CALM_ID, VARIANT_CAN, discountedMoney, discountedPrice, frequencyLabel, track, useSellingPlansStore } from '@/stores/useSellingPlans'
+import { fromBase } from '@/stores/subscriptions/currency'
+import { useSubscriptionOpsStore } from '@/stores/useSubscriptionOps'
+import { cartDrawerOpen } from './cartDrawer'
 import { toHandle } from '@/stores/useProductExtras'
 import { MAX_QTY, useStorefrontCartStore } from '@/stores/useStorefrontCart'
 import StorefrontAnchor from './StorefrontAnchor.vue'
@@ -27,6 +30,7 @@ const storefront = inject(STOREFRONT)!
 const commerce = useCommerceStore()
 const cart = useStorefrontCartStore()
 const sellingPlans = useSellingPlansStore()
+const ops = useSubscriptionOpsStore()
 
 const product = computed(() => productFromHandle(commerce.products, String(route.params.handle ?? '')))
 const channelId = computed(() => storefront.channel.value.id)
@@ -40,8 +44,15 @@ const optionName = computed(() => product.value?.detail?.options[0]?.name || 'Op
 const variantId = ref<number | undefined>(undefined)
 watch(variants, (list) => { variantId.value = list[0]?.id }, { immediate: true })
 const variant = computed(() => variants.value.find((v) => v.id === variantId.value))
-/** One-time unit price as a decimal string: the variant's, else the product's. */
-const unitPrice = computed(() => variant.value?.price || product.value?.price || '0')
+/** SEK catalogue price of the variant (else the product). */
+const basePrice = computed(() => variant.value?.price || product.value?.price || '0')
+/** One-time unit price as a decimal string in the shopper's currency. */
+const unitPrice = computed(() => fromBase(basePrice.value, currency.value))
+/** The widget configuration this product uses (Subscriptions › Settings). */
+const widgetConfig = computed(() => (product.value ? ops.widgetFor(product.value.id) : undefined))
+const upsell = ref(false)
+/** Fixed-quantity plans (the pilot merchant: 3-month supply) are bought one delivery at a time. */
+const fixedQty = computed(() => (choice.value?.plan.quantity ?? 1) > 1)
 
 // ── Subscribe and save ───────────────────────────────────────────────
 const plans = computed(() => (product.value ? sellingPlans.activePlansFor(product.value.id, variantId.value).slice(0, MAX_PLANS_PER_PRODUCT) : []))
@@ -54,8 +65,19 @@ const oneTimeUnit = computed(() => parseDecimal(unitPrice.value, currency.value)
 const unit = computed(() => (product.value
   ? choice.value ? discountedMoney(unitPrice.value, choice.value.option.discountPct, currency.value) : oneTimeUnit.value
   : null))
-const saving = computed(() => (choice.value && unit.value && unit.value.amount < oneTimeUnit.value.amount
-  ? money(oneTimeUnit.value.amount - unit.value.amount, currency.value)
+/** Fixed-quantity plans show the price of one delivery (the pilot merchant: 880 kr for the 3-month supply). */
+const shownPrice = computed(() => {
+  const c = choice.value
+  const p = product.value
+  if (!c || !p || !unit.value) return unit.value
+  const qty = upsell.value ? 2 : c.plan.quantity ?? 1
+  const override = sellingPlans.priceOverrideFor(p.id, c.plan.id, variantId.value)
+  if (override && !upsell.value) return parseDecimal(fromBase(override, currency.value), currency.value) ?? unit.value
+  return qty > 1 ? money(unit.value.amount * qty, currency.value) : unit.value
+})
+const shownWas = computed(() => money(oneTimeUnit.value.amount * (choice.value ? (upsell.value ? 2 : choice.value.plan.quantity ?? 1) : 1), currency.value))
+const saving = computed(() => (choice.value && shownPrice.value && shownPrice.value.amount < shownWas.value.amount
+  ? money(shownWas.value.amount - shownPrice.value.amount, currency.value)
   : null))
 // Instalments are quoted on one item, as stores do.
 const offer = computed(() => (unit.value ? storefront.offerFor(unit.value) : null))
@@ -79,10 +101,40 @@ watch(qty, (value) => {
   else if (value > MAX_QTY) qty.value = MAX_QTY
 })
 
+/** The cart record for the chosen plan, with the pilot merchant's fixed quantity, delivery price, first box and "Renews as". */
+function subscriptionLine() {
+  const c = choice.value
+  const p = product.value
+  if (!c || !p) return undefined
+  const extra = upsell.value ? (widgetConfig.value?.upsellExtraPct ?? 0) : 0
+  const option = { ...c.option, discountPct: Math.min(90, c.option.discountPct + extra) }
+  const planQty = c.plan.quantity ?? 1
+  const override = sellingPlans.priceOverrideFor(p.id, c.plan.id, variantId.value)
+  const delivery = override
+    ? fromBase(override, currency.value)
+    : planQty > 1 ? (parseFloat(discountedPrice(unitPrice.value, option.discountPct)) * planQty).toFixed(2) : undefined
+  return sellingPlans.lineData(c.plan, option, unitPrice.value, {
+    baseUnitPrice: basePrice.value,
+    ...(upsell.value ? { quantityPerDelivery: 2 } : {}),
+    ...(delivery ? { deliveryPrice: delivery } : {}),
+    firstBox: ops.firstBoxFor(p.id, variantId.value, c.plan),
+    renewsAs: ops.renewsAsForChoice(p.id, variantId.value, c.plan, upsell.value ? 2 : 1),
+  })
+}
+
 function addToCart(): void {
   if (!product.value || !available.value) return
-  const sub = choice.value ? sellingPlans.lineData(choice.value.plan, choice.value.option, unitPrice.value) : undefined
-  cart.add(channelId.value, product.value, qty.value, { variant: variant.value, subscription: sub })
+  const sub = subscriptionLine()
+  // Option A of the mixed first box: the 3-month plan on the Can is sold as the starter kit SKU.
+  const kit = !!sub && product.value.id === CALM_ID && variantId.value === VARIANT_CAN && (choice.value?.plan.quantity ?? 1) === 3
+    && ops.ruleSettings.mixedFirstOrder === 'kit_sku'
+  const kitProduct = kit ? commerce.products.find((x) => x.id === STARTER_KIT_ID) : undefined
+  if (kitProduct && sub) {
+    cart.add(channelId.value, kitProduct, 1, { subscription: { ...sub, baseUnitPrice: kitProduct.price, quantityPerDelivery: 1 }, name: 'Calm Blend Starter Kit (1 can + 2 refills)' })
+  } else {
+    cart.add(channelId.value, product.value, upsell.value ? 2 : qty.value, { variant: variant.value, subscription: sub, unitPrice: unitPrice.value })
+  }
+  cartDrawerOpen.value = true
   track('product_added_to_cart', {
     product_id: product.value.id,
     variant_id: variant.value?.id ?? null,
@@ -125,9 +177,10 @@ function buyNow(methodId: string): void {
         <p class="sf-pdp__vendor">{{ product.vendor }}</p>
         <h1 class="sf-pdp__title sf-heading-font">{{ product.name }}</h1>
         <p class="sf-pdp__price" aria-live="polite">
-          <span>{{ formatMoney(unit) }}</span>
+          <span>{{ formatMoney(shownPrice ?? unit) }}</span>
+          <span v-if="choice && ((choice.plan.quantity ?? 1) > 1 || upsell)" class="sf-pdp__per">per delivery</span>
           <template v-if="saving">
-            <s class="sf-pdp__was"><span class="d-sr-only">Was </span>{{ formatMoney(oneTimeUnit) }}</s>
+            <s class="sf-pdp__was"><span class="d-sr-only">Was </span>{{ formatMoney(shownWas) }}</s>
             <span class="sf-pdp__save">Save {{ formatMoney(saving) }}</span>
           </template>
         </p>
@@ -166,12 +219,14 @@ function buyNow(methodId: string): void {
           :variant-id="variantId"
           :plans="plans"
           :subscription-only="subscriptionOnly"
+          v-model:upsell="upsell"
           :price="unitPrice"
           :currency="currency"
+          :config="widgetConfig"
         />
 
         <div class="sf-pdp__buy">
-          <div class="sf-qty" role="group" :aria-label="`Quantity of ${product.name}`">
+          <div v-if="!fixedQty" class="sf-qty" role="group" :aria-label="`Quantity of ${product.name}`">
             <button type="button" aria-label="Decrease quantity" :disabled="qty <= 1 || !available" @click="qty--">
               <v-icon size="16">minus</v-icon>
             </button>
@@ -223,6 +278,12 @@ function buyNow(methodId: string): void {
 <style scoped src="./storefront-controls.css"></style>
 <style scoped>
 /* P4-8 — out of system on purpose: see StorefrontLayout.vue. */
+.sf-pdp__per {
+  font-size: 14px;
+  font-weight: 400;
+  color: #5f5f5f;
+}
+
 .sf-pdp {
   max-width: 1200px;
   margin: 0 auto;

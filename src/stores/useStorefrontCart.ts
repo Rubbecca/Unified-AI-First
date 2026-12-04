@@ -55,6 +55,10 @@ export function lineTotal(line: Pick<CartLine, 'price' | 'qty'>, currency: strin
 export interface AddOptions {
   variant?: ProductVariant
   subscription?: SubscriptionLineData
+  /** One-time unit price in the shopper's currency (catalogue prices are SEK). */
+  unitPrice?: string
+  /** Line name override ("Calm Blend Starter Kit"). */
+  name?: string
 }
 
 export const useStorefrontCartStore = defineStore('storefrontCart', () => {
@@ -80,17 +84,19 @@ export const useStorefrontCartStore = defineStore('storefrontCart', () => {
 
   function add(channelId: string, product: Product, qty = 1, options: AddOptions = {}): void {
     const { variant, subscription } = options
+    // A plan with a fixed quantity is sold as deliveries: one line = one delivery at its delivery price.
+    const perDelivery = !!subscription?.deliveryPrice
     const candidate: CartLine = {
       productId: product.id,
-      name: product.name,
+      name: options.name ?? product.name,
       sku: variant?.sku || product.sku,
-      price: subscription?.unitPriceAfter ?? variant?.price ?? product.price,
-      qty: Math.min(MAX_QTY, qty),
+      price: subscription?.deliveryPrice ?? subscription?.unitPriceAfter ?? options.unitPrice ?? variant?.price ?? product.price,
+      qty: perDelivery ? 1 : Math.min(MAX_QTY, qty),
       ...(variant ? { variantId: variant.id, variantTitle: variant.title } : {}),
       ...(subscription ? { subscription: structuredClone(subscription) } : {}),
     }
     const line = find(channelId, lineKey(candidate))
-    if (line) line.qty = Math.min(MAX_QTY, line.qty + qty)
+    if (line) line.qty = Math.min(MAX_QTY, line.qty + (perDelivery ? 1 : qty))
     else carts.value[channelId] = [...linesFor(channelId), candidate]
   }
 
@@ -140,5 +146,24 @@ export const useStorefrontCartStore = defineStore('storefrontCart', () => {
     return sum(linesFor(channelId).map((l) => lineTotal(l, currency)), currency)
   }
 
-  return { carts, linesFor, add, setQty, remove, dropInactivePlans, clear, count, subtotal }
+  /** Cart drawer: switch a one-time line to a subscription (or back) in place. */
+  function setSubscription(channelId: string, key: string, subscription: SubscriptionLineData | undefined, oneTimePrice?: string): void {
+    const line = find(channelId, key)
+    if (!line) return
+    const qty = line.qty
+    remove(channelId, key)
+    const next: CartLine = { ...line, subscription: subscription ? structuredClone(subscription) : undefined }
+    if (subscription) {
+      next.price = subscription.deliveryPrice ?? subscription.unitPriceAfter
+      next.qty = subscription.deliveryPrice ? 1 : qty
+    } else {
+      next.price = oneTimePrice ?? line.subscription?.unitPriceBefore ?? line.price
+      delete next.subscription
+    }
+    const same = find(channelId, lineKey(next))
+    if (same) same.qty = Math.min(MAX_QTY, same.qty + next.qty)
+    else carts.value[channelId] = [...linesFor(channelId), next]
+  }
+
+  return { carts, linesFor, add, setQty, remove, setSubscription, dropInactivePlans, clear, count, subtotal }
 })

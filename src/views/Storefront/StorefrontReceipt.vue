@@ -6,6 +6,7 @@ import type { CheckoutSession, Payment } from '@/maropay/model'
 import { isManualKind } from '@/maropay/providers'
 import { paidWithText, shopperReference } from '@/maropay/storefront'
 import { deliveredLabel, formatDate } from '@/stores/useSellingPlans'
+import { useSubscriptionOpsStore } from '@/stores/useSubscriptionOps'
 import type { ShopperSubscription } from '@/stores/useSellingPlans'
 import StorefrontAnchor from './StorefrontAnchor.vue'
 
@@ -103,6 +104,7 @@ onBeforeUnmount(() => {
 
 const heading = ref<HTMLElement | null>(null)
 defineExpose({ focus: () => heading.value?.focus() })
+const ops = useSubscriptionOpsStore()
 </script>
 
 <template>
@@ -137,6 +139,7 @@ defineExpose({ focus: () => heading.value?.focus() })
           <li v-for="sub in subscriptions" :key="sub.id">
             <strong>{{ sub.productName }}<template v-if="sub.variantTitle"> ({{ sub.variantTitle }})</template></strong>
             <span class="sf-muted">{{ sub.planLabel }} · {{ deliveredLabel(sub.frequency) }} · next order {{ formatDate(sub.nextOrderDate) }}</span>
+            <span v-if="ops.renewsAsFor(sub)" class="sf-receipt__renews"><strong>Renews as:</strong> {{ ops.renewsAsFor(sub) }}</span>
             <StorefrontAnchor v-if="!accountCreatedFor" :href="`/account/subscriptions/${sub.id}`" class="sf-receipt__link">Manage this subscription</StorefrontAnchor>
           </li>
         </ul>
@@ -169,6 +172,11 @@ defineExpose({ focus: () => heading.value?.focus() })
 
 <style scoped src="./storefront-controls.css"></style>
 <style scoped>
+.sf-receipt__renews {
+  color: #1e3a8a;
+  font-size: 13px;
+}
+
 /* P4-8 — out of system on purpose: see StorefrontLayout.vue. The slip is a card with a torn edge;
    its tones are the storefront's own. */
 .sf-receipt {

@@ -756,7 +756,7 @@ function buildSubscriptionOrders(): Order[] {
   const [first = '', last = ''] = DEMO_SHOPPER.name.split(' ')
   const [line1 = '', city = '', regionZip = ''] = DEMO_SHOPPER.addresses[0]!.split(', ')
   const [region = '', postalCode = ''] = regionZip.split(' ')
-  const address: OrderAddress = { name: DEMO_SHOPPER.name, line1, city, region, postalCode, country: 'United States' }
+  const address: OrderAddress = { name: DEMO_SHOPPER.name, line1, city, region, postalCode, country: 'Sweden' }
   return SEED_SUBSCRIPTION_ORDERS.map((o): Order => {
     const subtotal = o.lines.reduce((n, l) => n + parseFloat(l.price) * l.qty, 0)
     const shipped = o.status === 'Completed'
@@ -764,13 +764,13 @@ function buildSubscriptionOrders(): Order[] {
     const startsSubs = subLines.some((l) => l.subscription!.sequence === 1)
     const timeline: OrderTimelineEvent[] = [
       { id: 1, kind: 'event', text: startsSubs ? 'Order placed via Online Store checkout' : `Recurring order created by subscription ${subLines.map((l) => l.subscription!.subscriptionId).join(', ')}`, date: o.date },
-      { id: 2, kind: 'event', text: `Payment of $${subtotal.toFixed(2)} captured (${DEMO_SHOPPER.paymentMethod})`, date: o.date },
+      { id: 2, kind: 'event', text: `Payment of ${(subtotal + parseFloat(o.shipping)).toFixed(2)} kr captured (${DEMO_SHOPPER.paymentMethod})`, date: o.date },
     ]
     for (const l of subLines) {
       const sub = l.subscription!
       timeline.push({ id: timeline.length + 1, kind: 'event', text: sub.sequence === 1 ? `Subscription ${sub.subscriptionId} started: ${sub.productName}, ${sub.planLabel}` : `Delivery ${sub.sequence} of subscription ${sub.subscriptionId}`, date: o.date })
     }
-    if (shipped) timeline.push({ id: timeline.length + 1, kind: 'event', text: `Shipped via UPS — tracking ${o.tracking}`, date: o.date })
+    if (shipped) timeline.push({ id: timeline.length + 1, kind: 'event', text: `Shipped via PostNord — tracking ${o.tracking}`, date: o.date })
     return {
       id: o.id,
       orderNumber: o.orderNumber,
@@ -778,8 +778,8 @@ function buildSubscriptionOrders(): Order[] {
       city: `${city}, ${region}`,
       itemCount: o.lines.reduce((n, l) => n + l.qty, 0),
       subtotal: subtotal.toFixed(2),
-      shipping: '0.00',
-      total: subtotal.toFixed(2),
+      shipping: o.shipping,
+      total: (subtotal + parseFloat(o.shipping)).toFixed(2),
       status: o.status,
       fulfillmentStatus: shipped ? 'Shipped' : 'Ready For Fulfillment',
       paymentStatus: 'Paid',
@@ -797,9 +797,9 @@ function buildSubscriptionOrders(): Order[] {
       notes: null,
       tags: ['Subscription'],
       salesChannel: 'Online Store',
-      currency: 'USD',
+      currency: 'SEK',
       region,
-      country: 'United States',
+      country: 'Sweden',
       phone: '+1 (617) 555-0142',
       shippingAddress: address,
       billingAddress: { ...address },
@@ -846,18 +846,36 @@ function supplement(id: number, name: string, price: string, description: string
 /** Deterministic seed tags for the generated catalogue. */
 const PRODUCT_TAGS: string[][] = [['Bestseller'], ['New arrival'], ['Gift idea', 'Bestseller'], [], ['Eco'], ['Consumable']]
 
-const SUBSCRIPTION_PRODUCTS: Product[] = [
-  supplement(5001, 'Daily Magnesium Complex', '29.00', 'Three forms of magnesium for sleep, muscles and recovery. 60 capsules, one month.'),
-  supplement(5002, 'Omega-3 Fish Oil', '34.00', 'High-strength EPA and DHA from wild fish, tested for purity.', {
-    variants: [{ title: '60 capsules', price: '34.00' }, { title: '120 capsules', price: '59.00' }],
-  }),
-  supplement(5003, 'Vitamin D3 + K2 Drops', '24.00', 'Daily vitamin D3 with K2 in an olive oil base. One bottle lasts two months.'),
-  supplement(5004, 'Collagen Peptides Powder', '45.00', 'Grass-fed collagen types I and III. Mixes into coffee or smoothies.', {
-    variants: [{ title: 'Unflavoured', price: '45.00' }, { title: 'Vanilla', price: '48.00' }],
-  }),
-  supplement(5005, 'Probiotic 30 Billion', '39.00', 'Ten strains, 30 billion CFU, delayed-release capsules.', { inventory: 0 }),
-  supplement(5006, 'Green Superfood Blend', '42.00', 'Retired blend of greens, algae and grasses.', { draft: true }),
-]
+/**
+ * The pilot merchant's subscription catalogue (useSellingPlans pilot seed): Calm Blend with a Can
+ * and a Bag (refill), and the starter kit SKU used for Option A of the mixed
+ * first box (1 can + 2 refills). Prices are SEK, tax included.
+ */
+function calmBlend(): Product {
+  const p = supplement(7001, 'Calm Blend', '419.00', 'Our calming blend. Start with the can, then refill with the bag. Each bag fills the can once (about a month).', {
+    variants: [{ title: 'Can', price: '419.00' }, { title: 'Bag (refill)', price: '399.00' }],
+  })
+  p.sku = 'CLM'
+  p.vendor = 'Northleaf Nutrition'
+  p.collections = ['Calm Blend', 'Subscriptions']
+  p.detail!.brand = 'Northleaf Nutrition'
+  p.detail!.collection = 'Calm Blend'
+  p.detail!.options = [{ name: 'Format', values: ['Can', 'Bag (refill)'] }]
+  p.detail!.variantsList[0]!.sku = 'CLM-CAN'
+  p.detail!.variantsList[1]!.sku = 'CLM-BAG'
+  return p
+}
+
+function starterKit(): Product {
+  const p = supplement(7002, 'Calm Blend Starter Kit', '1257.00', 'Option A of the 3-month supply: one SKU that ships 1 can + 2 refills. Sold only through the 3-month plan.', { draft: true })
+  p.sku = 'CLM-KIT'
+  p.vendor = 'Northleaf Nutrition'
+  p.collections = ['Calm Blend']
+  p.detail!.brand = 'Northleaf Nutrition'
+  return p
+}
+
+const SUBSCRIPTION_PRODUCTS: Product[] = [calmBlend(), starterKit()]
 
 export const useCommerceStore = defineStore('commerce', () => {
   const products = ref<Product[]>(productNames.map((name, i): Product => {

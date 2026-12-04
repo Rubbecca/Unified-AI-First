@@ -125,6 +125,7 @@ function buildNavGroups(accountId: string): NavGroup[] {
         { title: 'Inventory', route: `/commerce/${accountId}/inventory` },
         { title: 'Price Lists', route: `/commerce/${accountId}/products/price-lists` },
         { title: 'Subscription plans', route: `/commerce/${accountId}/subscription-plans` },
+        { title: 'Subscriptions', route: `/commerce/${accountId}/subscriptions` },
         { title: 'Reservations', route: `/commerce/${accountId}/products/reservations` },
       ],
     },
