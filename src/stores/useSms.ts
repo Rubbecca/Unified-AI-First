@@ -52,6 +52,21 @@ export interface TransactionalEmail {
   address: string
   sends: number
   updatedAt: string
+  /** Which area sends this flow ('Store' when unset). */
+  category?: 'Store' | 'Subscriptions'
+  /** Subscription emails: key of the live preview in SubsMessages. */
+  subscriptionEmailKey?: string
+}
+
+// Subscription emails are triggered by Commerce › Subscriptions events and sent
+// as transactional flows (Marketing › Transactional Email), not from a separate
+// tab inside the Subscriptions module.
+function subscriptionFlow(id: number, key: string, name: string, subject: string, preheader: string, sends: number): TransactionalEmail {
+  return {
+    id, name, subject, preheader, fromName: 'Northleaf Nutrition', fromEmail: 'hello@northleaf.example', replyTo: 'support@northleaf.example',
+    language: 'English (US)', contentId: null, showPreviewLink: true, brand: 'Northleaf Nutrition', tag: 'Transactional', address: 'Storgatan 1, 111 51 Stockholm',
+    sends, updatedAt: '2026-12-01', category: 'Subscriptions', subscriptionEmailKey: key,
+  }
 }
 
 export const useSmsStore = defineStore('sms', () => {
@@ -79,6 +94,13 @@ export const useSmsStore = defineStore('sms', () => {
     { id: 2, name: 'Shipping Update', subject: 'Your order has shipped 📦', preheader: 'Track your package every step of the way.', fromName: 'Maropost Store', fromEmail: 'hello@maropoststore.com', replyTo: 'support@maropoststore.com', language: 'English (US)', contentId: 4, showPreviewLink: true, brand: 'Maropost', tag: 'Transactional', address: '100 King St, Sydney NSW 2000', sends: 11920, updatedAt: '2026-07-08' },
     { id: 3, name: 'Password Reset', subject: 'Reset your password', preheader: 'Use the secure link below to reset your password.', fromName: 'Maropost Store', fromEmail: 'security@maropoststore.com', replyTo: 'support@maropoststore.com', language: 'English (US)', contentId: null, showPreviewLink: false, brand: 'Maropost', tag: 'Transactional', address: '100 King St, Sydney NSW 2000', sends: 890, updatedAt: '2026-07-05' },
     { id: 4, name: 'Welcome Email', subject: 'Welcome to Maropost Store!', preheader: 'Glad to have you — here is what to expect.', fromName: 'Maropost Store', fromEmail: 'hello@maropoststore.com', replyTo: 'support@maropoststore.com', language: 'English (US)', contentId: 2, showPreviewLink: true, brand: 'Maropost', tag: 'Onboarding', address: '100 King St, Sydney NSW 2000', sends: 4231, updatedAt: '2026-07-01' },
+    subscriptionFlow(101, 'welcome', 'Subscription: Welcome', 'Welcome to your Calm Blend subscription', 'Your plan, what renews and when.', 412),
+    subscriptionFlow(102, 'upcoming', 'Subscription: Upcoming order', 'Your next Calm Blend order ships soon', 'Sent 3 days before each renewal.', 3180),
+    subscriptionFlow(103, 'failed', 'Subscription: Payment failed', 'We couldn’t take payment for your order', 'Card update link, retried straight away.', 96),
+    subscriptionFlow(104, 'hard', 'Subscription: Hard decline', 'Action needed: your card can’t be used', 'No retries until a new card is added.', 14),
+    subscriptionFlow(105, 'skipped', 'Subscription: Order skipped', 'You skipped your next order', 'Confirms the new next order date.', 527),
+    subscriptionFlow(106, 'cancelled', 'Subscription: Cancelled', 'Your subscription is cancelled', 'Includes a restart link.', 88),
+    subscriptionFlow(107, 'winback', 'Subscription: Win-back', 'Come back for 25% off', '30 days after a cancel.', 41),
   ])
 
   function nextId<T extends { id: number }>(list: T[]): number {

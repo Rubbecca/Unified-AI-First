@@ -81,8 +81,8 @@ function tone(kind: OpsEventKind): string {
 
 <template>
   <div class="d-flex flex-column ga-5">
-    <MpAlert v-for="a in openAlerts" :key="a.id" tone="error" title="Merchant alert" dismissible @dismiss="a.resolved = true">
-      {{ a.text }} <router-link :to="`${base}/subscribers/${a.subscriptionId}`">Open subscriber</router-link>
+    <MpAlert v-if="ops.automationErrors.length || openAlerts.length" tone="error" title="Automation errors">
+      {{ ops.automationErrors.length }} subscription(s) can’t renew as planned. <router-link :to="`${base}/automation/errors`">View errors</router-link>
     </MpAlert>
 
     <v-card variant="flat" border rounded="lg" class="pa-5">

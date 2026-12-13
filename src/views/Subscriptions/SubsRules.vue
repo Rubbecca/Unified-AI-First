@@ -117,7 +117,7 @@ const active = computed(() => ops.rules.filter((r) => r.status === 'active').len
               </div>
             </td>
             <td class="py-3">
-              <router-link :to="`${base}/rules/${r.id}`" class="font-weight-medium text-primary text-decoration-none">{{ r.name }}</router-link>
+              <router-link :to="`${base}/automation/rules/${r.id}`" class="font-weight-medium text-primary text-decoration-none">{{ r.name }}</router-link>
               <div class="text-caption text-medium-emphasis">When: {{ triggerText(r) }}</div>
               <div class="text-caption">{{ stepsSummary(r) }}</div>
               <div v-if="r.pilotNote" class="d-flex align-center ga-1 mt-1">
@@ -151,7 +151,7 @@ const active = computed(() => ops.rules.filter((r) => r.status === 'active').len
             <td class="text-body-2">{{ r.lastRunAt ? formatDate(r.lastRunAt.slice(0, 10)) : 'Not yet' }}</td>
             <td>
               <MpRowActionsMenu :ariaLabel="`Actions for ${r.name}`">
-                <MpMenuItem title="Edit" icon="pencil" @click="router.push(`${base}/rules/${r.id}`)" />
+                <MpMenuItem title="Edit" icon="pencil" @click="router.push(`${base}/automation/rules/${r.id}`)" />
                 <MpMenuItem title="Delete" icon="trash-2" @click="remove(r)" />
               </MpRowActionsMenu>
             </td>

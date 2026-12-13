@@ -1297,7 +1297,7 @@ onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
             </template>
 
             <MpAlert v-if="isPurchaseBlock" tone="info" live="off">
-              These settings are store-wide and apply to the storefront straight away. Plans and products are set in Products › Subscription plans.
+              These settings are store-wide and apply to the storefront straight away. Plans and products are set in Commerce › Subscriptions › Subscription Plans.
             </MpAlert>
             <MpAlert v-else tone="info" live="off">
               Changes apply to the preview as you type. Publish the theme to make them live.

@@ -48,7 +48,7 @@ const variant = computed(() => variants.value.find((v) => v.id === variantId.val
 const basePrice = computed(() => variant.value?.price || product.value?.price || '0')
 /** One-time unit price as a decimal string in the shopper's currency. */
 const unitPrice = computed(() => fromBase(basePrice.value, currency.value))
-/** The widget configuration this product uses (Subscriptions › Settings). */
+/** The widget configuration this product uses (Settings › Subscriptions › Product Page Widgets). */
 const widgetConfig = computed(() => (product.value ? ops.widgetFor(product.value.id) : undefined))
 const upsell = ref(false)
 /** Fixed-quantity plans (the pilot merchant: 3-month supply) are bought one delivery at a time. */

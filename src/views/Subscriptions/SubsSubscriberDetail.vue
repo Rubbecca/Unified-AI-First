@@ -158,7 +158,7 @@ const portalLink = computed(() => (sub.value?.customerEmail === DEMO_SHOPPER.ema
       <v-card variant="flat" border rounded="lg" class="pa-4">
         <div class="text-overline">Renewal rule</div>
         <template v-if="rule">
-          <router-link :to="`${base}/rules/${rule.id}`" class="text-body-2 font-weight-medium text-primary">{{ rule.name }}</router-link>
+          <router-link :to="`${base}/automation/rules/${rule.id}`" class="text-body-2 font-weight-medium text-primary">{{ rule.name }}</router-link>
           <div class="text-body-2">Version {{ sub.ruleVersion ?? 1 }} · {{ sub.ruleStepsDone ?? 0 }} step(s) applied</div>
           <div class="text-caption" :class="sub.ruleEnded ? 'text-medium-emphasis' : 'text-primary'">
             {{ sub.ruleEnded ? `Ended: ${sub.ruleEnded}` : `Next rule order count: ${ops.ruleOrderCount(sub)}` }}

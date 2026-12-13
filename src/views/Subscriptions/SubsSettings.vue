@@ -2,20 +2,33 @@
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import MpAlert from '@/components/MpAlert.vue'
+import MpEmptyState from '@/components/MpEmptyState.vue'
+import MpPageHeader from '@/components/MpPageHeader.vue'
 import ScopeBadge from '@/components/sellingPlans/ScopeBadge.vue'
 import { formatMoney, parseDecimal } from '@/maropay/money'
 import { STARTER_KIT_ID, CALM_ID, VARIANT_BAG, VARIANT_CAN, discountedPrice, useSellingPlansStore } from '@/stores/useSellingPlans'
 import { PRESENTMENT_CURRENCIES, fromBase } from '@/stores/subscriptions/currency'
 import { useSubscriptionOpsStore } from '@/stores/useSubscriptionOps'
 
-// Subscription settings for the pilot merchant: store and currency, variant-level plans
-// (with the 880 kr price check), shipping on renewals, failed payment recovery,
-// widget configurations, shopper self-service, segment incentives and bundles.
+// Settings › Subscriptions. One component, one section per Settings rail item
+// (route meta `subsSection`): store, currency and shipping; variant-level plans
+// (with the 880 kr price check); failed payments; product page widgets; the
+// customer portal; incentives and bundles.
 
 const plans = useSellingPlansStore()
 const ops = useSubscriptionOpsStore()
 const route = useRoute()
-const base = computed(() => `/commerce/${route.params.accountId}/subscriptions`)
+const SECTIONS: Record<string, { title: string; subtitle: string; cards: string[] }> = {
+  general: { title: 'Store, Currency & Shipping', subtitle: 'Base currency, presentment currencies and what renewals charge for shipping.', cards: ['store', 'shipping'] },
+  plans: { title: 'Plans by Variant', subtitle: 'Which subscription plans each variant offers, with per-variant price overrides.', cards: ['plans'] },
+  payments: { title: 'Failed Payments', subtitle: 'Retry schedule and what happens when retries run out.', cards: ['recovery'] },
+  widgets: { title: 'Product Page Widgets', subtitle: 'How the purchase options look on each product page.', cards: ['widgets'] },
+  portal: { title: 'Customer Portal', subtitle: 'What customers can change themselves in their account.', cards: ['portal'] },
+  incentives: { title: 'Incentives & Bundles', subtitle: 'Extra discounts by segment, rewards and subscription bundles.', cards: ['segments', 'rewards', 'bundles'] },
+}
+const section = computed(() => SECTIONS[String(route.meta.subsSection ?? 'general')] ?? SECTIONS.general!)
+const show = (card: string) => section.value.cards.includes(card)
+const emailsLink = computed(() => ({ name: 'TransactionalEmail', params: { accountId: route.params.accountId }, query: { category: 'Subscriptions' } }))
 
 function sek(v: string | number): string {
   return formatMoney(parseDecimal(typeof v === 'number' ? v.toFixed(2) : v, 'SEK')!)
@@ -87,20 +100,9 @@ const widgetItems = computed(() => ops.widgets.map((w) => ({ title: w.name, valu
 </script>
 
 <template>
-  <div class="settings">
-    <nav class="settings__nav" aria-label="Settings sections">
-      <a href="#store">Store and currency</a>
-      <a href="#plans">Plans by variant</a>
-      <a href="#shipping">Shipping on renewals</a>
-      <a href="#recovery">Failed payments</a>
-      <a href="#widgets">PDP widgets</a>
-      <a href="#portal">Shopper portal</a>
-      <a href="#segments">Segment incentives</a>
-      <a href="#bundles">Bundles</a>
-    </nav>
-
-    <div class="d-flex flex-column ga-5">
-      <v-card id="store" variant="flat" border rounded="lg" class="pa-5">
+  <div class="d-flex flex-column ga-5">
+    <MpPageHeader eyebrow="Settings · Subscriptions" :title="section.title" :subtitle="section.subtitle" />
+      <v-card v-if="show('store')" id="store" variant="flat" border rounded="lg" class="pa-5">
         <div class="d-flex align-center ga-2 mb-2"><h2 class="text-h6 font-weight-bold">Store and currency</h2><ScopeBadge scope="P0" /></div>
         <dl class="facts">
           <div><dt>Base currency</dt><dd>SEK (Swedish krona)</dd></div>
@@ -118,7 +120,7 @@ const widgetItems = computed(() => ops.widgets.map((w) => ({ title: w.name, valu
         </div>
       </v-card>
 
-      <v-card id="plans" variant="flat" border rounded="lg" class="pa-5">
+      <v-card v-if="show('plans')" id="plans" variant="flat" border rounded="lg" class="pa-5">
         <div class="d-flex align-center ga-2 mb-1"><h2 class="text-h6 font-weight-bold">Plans by variant</h2><ScopeBadge scope="P0" /></div>
         <p class="text-body-2 text-medium-emphasis">Plans are assigned per variant. Quantity per delivery and minimum commitment sit on the plan. <router-link :to="`/commerce/${route.params.accountId}/subscription-plans`">Edit plans</router-link></p>
 
@@ -170,7 +172,7 @@ const widgetItems = computed(() => ops.widgets.map((w) => ({ title: w.name, valu
         </MpAlert>
       </v-card>
 
-      <v-card id="shipping" variant="flat" border rounded="lg" class="pa-5">
+      <v-card v-if="show('shipping')" id="shipping" variant="flat" border rounded="lg" class="pa-5">
         <div class="d-flex align-center ga-2 mb-1"><h2 class="text-h6 font-weight-bold">Shipping on renewals</h2><ScopeBadge scope="P0" /></div>
         <p class="text-body-2 text-medium-emphasis">Recurring orders charge shipping: a live carrier rate, with zone rates as the fallback.</p>
         <v-switch v-model="ops.shipping.chargeOnRenewals" color="primary" inset hide-details density="compact" label="Charge shipping on recurring orders" />
@@ -189,7 +191,7 @@ const widgetItems = computed(() => ops.widgets.map((w) => ({ title: w.name, valu
         <p class="text-caption text-medium-emphasis mt-2"><ScopeBadge scope="Pilot unknown" /> The pilot merchant’s actual rates and carrier aren’t known; these are placeholders.</p>
       </v-card>
 
-      <v-card id="recovery" variant="flat" border rounded="lg" class="pa-5">
+      <v-card v-if="show('recovery')" id="recovery" variant="flat" border rounded="lg" class="pa-5">
         <div class="d-flex align-center ga-2 mb-1"><h2 class="text-h6 font-weight-bold">Failed payment recovery</h2><ScopeBadge scope="P0" /></div>
         <div class="recovery">
           <v-text-field v-model="retryText" label="Retry schedule (days after the failed charge)" hint="Comma separated, e.g. 1, 3, 7" persistent-hint density="compact" @blur="saveRetries" />
@@ -198,10 +200,10 @@ const widgetItems = computed(() => ops.widgets.map((w) => ({ title: w.name, valu
         <p class="text-caption text-medium-emphasis"><ScopeBadge scope="Pilot unknown" /> What the pilot merchant wants after the last retry isn’t known. Proposed: pause.</p>
         <v-switch v-model="ops.recovery.hardDeclineNoRetry" color="primary" inset hide-details density="compact" label="Hard declines (stolen, closed card) are not retried; send the hard decline notice" />
         <v-switch v-model="ops.recovery.notifyEachFailure" color="primary" inset hide-details density="compact" label="Email the shopper after every failed attempt (otherwise first only)" />
-        <p class="text-body-2 mt-2">Every failed-payment email has a card update link that opens the payment method in the shopper portal. <router-link :to="`${base}/messages`">Preview the emails</router-link></p>
+        <p class="text-body-2 mt-2">Every failed-payment email has a card update link that opens the payment method in the shopper portal. <router-link :to="emailsLink">See the subscription emails in Transactional Email</router-link></p>
       </v-card>
 
-      <v-card id="widgets" variant="flat" border rounded="lg" class="pa-5">
+      <v-card v-if="show('widgets')" id="widgets" variant="flat" border rounded="lg" class="pa-5">
         <div class="d-flex align-center ga-2 mb-1"><h2 class="text-h6 font-weight-bold">PDP widget configurations</h2><ScopeBadge scope="P0" /></div>
         <p class="text-body-2 text-medium-emphasis">The pilot merchant has 5 widget configurations. <ScopeBadge scope="Pilot unknown" /> What each one contains isn’t known; these are stand-ins. Choose which product uses which.</p>
         <v-table density="compact">
@@ -228,7 +230,7 @@ const widgetItems = computed(() => ops.widgets.map((w) => ({ title: w.name, valu
         </div>
       </v-card>
 
-      <v-card id="portal" variant="flat" border rounded="lg" class="pa-5">
+      <v-card v-if="show('portal')" id="portal" variant="flat" border rounded="lg" class="pa-5">
         <div class="d-flex align-center ga-2 mb-1"><h2 class="text-h6 font-weight-bold">Shopper portal self-service</h2><ScopeBadge scope="P1" /></div>
         <v-switch v-model="plans.selfService.allowSkip" color="primary" inset hide-details density="compact" label="Skip a delivery" />
         <v-switch v-model="plans.selfService.allowPause" color="primary" inset hide-details density="compact" label="Pause" />
@@ -237,7 +239,7 @@ const widgetItems = computed(() => ops.widgets.map((w) => ({ title: w.name, valu
         <p class="text-caption text-medium-emphasis mt-1">Frequency and quantity are off by default: the pilot merchant’s plans fix both. Cancel is always available once the minimum is met.</p>
       </v-card>
 
-      <v-card id="segments" variant="flat" border rounded="lg" class="pa-5">
+      <v-card v-if="show('segments')" id="segments" variant="flat" border rounded="lg" class="pa-5">
         <div class="d-flex align-center ga-2 mb-1"><h2 class="text-h6 font-weight-bold">Incentive discounts by segment</h2><ScopeBadge scope="P2" /></div>
         <p class="text-body-2 text-medium-emphasis">Mock segments. Members get the extra % on renewals, on top of the plan discount.</p>
         <v-table density="compact">
@@ -253,41 +255,21 @@ const widgetItems = computed(() => ops.widgets.map((w) => ({ title: w.name, valu
         </v-table>
       </v-card>
 
-      <v-card id="bundles" variant="flat" border rounded="lg" class="pa-5">
-        <div class="d-flex align-center ga-2 mb-1"><h2 class="text-h6 font-weight-bold">Bundles</h2><ScopeBadge scope="Pilot unknown" /></div>
-        <v-switch v-model="ops.bundlesEnabled" color="primary" inset hide-details density="compact" label="Subscription bundles (build-a-box)" />
-        <p class="text-body-2 text-medium-emphasis">We don’t know whether the pilot merchant uses bundles. <router-link :to="`${base}/more`">See the placeholder</router-link></p>
+      <v-card v-if="show('rewards')" id="rewards" variant="flat" border rounded="lg" class="pa-5">
+        <div class="d-flex align-center ga-2 mb-2"><h2 class="text-h6 font-weight-bold">Rewards and referrals</h2><ScopeBadge scope="Pilot unknown" /></div>
+        <MpEmptyState icon="gift" title="Placeholder" description="Pilot usage unknown. Points for subscription orders, a referral link in the portal and rewards on renewals would sit here once we know what the pilot merchant runs today." />
       </v-card>
-    </div>
+
+      <v-card v-if="show('bundles')" id="bundles" variant="flat" border rounded="lg" class="pa-5">
+        <div class="d-flex align-center ga-2 mb-2"><h2 class="text-h6 font-weight-bold">Bundles</h2><ScopeBadge scope="Pilot unknown" /></div>
+        <v-switch v-model="ops.bundlesEnabled" color="primary" inset hide-details density="compact" label="Subscription bundles (build-a-box)" />
+        <MpEmptyState v-if="ops.bundlesEnabled" icon="boxes" title="Bundle builder: placeholder" description="Pilot usage unknown. Shoppers would pick several products into one subscription box with a box-level discount." />
+        <p v-else class="text-body-2 text-medium-emphasis mt-2">Off. We don’t know whether the pilot merchant uses bundles. Turn it on to see where the bundle builder would go.</p>
+      </v-card>
   </div>
 </template>
 
 <style scoped>
-.settings {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: var(--mp-space-20);
-  align-items: start;
-}
-@media (max-width: 960px) {
-  .settings { grid-template-columns: 1fr; }
-  .settings__nav { display: none !important; }
-}
-.settings__nav {
-  position: sticky;
-  top: var(--mp-space-16);
-  display: flex;
-  flex-direction: column;
-  gap: var(--mp-space-8);
-  font-size: 14px;
-}
-.settings__nav a {
-  color: inherit;
-  text-decoration: none;
-}
-.settings__nav a:hover {
-  color: rgb(var(--v-theme-primary));
-}
 .facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

@@ -124,8 +124,6 @@ function buildNavGroups(accountId: string): NavGroup[] {
         { title: 'Collections', route: `/commerce/${accountId}/products/collections` },
         { title: 'Inventory', route: `/commerce/${accountId}/inventory` },
         { title: 'Price Lists', route: `/commerce/${accountId}/products/price-lists` },
-        { title: 'Subscription plans', route: `/commerce/${accountId}/subscription-plans` },
-        { title: 'Subscriptions', route: `/commerce/${accountId}/subscriptions` },
         { title: 'Reservations', route: `/commerce/${accountId}/products/reservations` },
       ],
     },
@@ -181,6 +179,18 @@ function buildNavGroups(accountId: string): NavGroup[] {
             { title: 'Sales Orders', route: `/commerce/${accountId}/orders` },
             { title: 'Draft Orders', route: `/commerce/${accountId}/orders/drafts` },
             { title: 'Fulfillment', route: `/commerce/${accountId}/fulfillments` },
+          ],
+        },
+        {
+          // Subscriptions is its own Commerce module: plans (what shoppers can
+          // subscribe to), subscriptions (who is subscribed) and automation
+          // (renewal rules, renewal runs and their errors).
+          title: 'Subscriptions',
+          isSubGroup: true,
+          items: [
+            { title: 'Subscription Plans', route: `/commerce/${accountId}/subscription-plans` },
+            { title: 'Subscriptions', route: `/commerce/${accountId}/subscriptions` },
+            { title: 'Automation', route: `/commerce/${accountId}/subscriptions/automation` },
           ],
         },
         {

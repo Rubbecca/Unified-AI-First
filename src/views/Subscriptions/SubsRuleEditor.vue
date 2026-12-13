@@ -163,7 +163,7 @@ function save(): void {
   <div class="rule-editor">
     <div class="d-flex flex-column ga-5">
       <div class="d-flex align-center ga-2">
-        <v-btn icon="arrow-left" variant="text" :to="`${base}/rules`" aria-label="Back to rules" />
+        <v-btn icon="arrow-left" variant="text" :to="`${base}/automation/rules`" aria-label="Back to rules" />
         <h2 class="text-h6 font-weight-bold">{{ existing ? `Edit rule: ${existing.name}` : 'Create rule' }}</h2>
         <ScopeBadge scope="P0" />
         <span class="text-caption text-medium-emphasis">Template: {{ TEMPLATE_INFO[form.template].title }}</span>
@@ -285,7 +285,7 @@ function save(): void {
 
       <div class="d-flex ga-2">
         <v-btn color="primary" variant="flat" class="text-none" @click="save">{{ makesNewVersion ? `Save as version ${nextVersion}` : existing ? 'Save' : 'Create rule' }}</v-btn>
-        <v-btn variant="text" class="text-none" :to="`${base}/rules`">Cancel</v-btn>
+        <v-btn variant="text" class="text-none" :to="`${base}/automation/rules`">Cancel</v-btn>
       </div>
     </div>
 

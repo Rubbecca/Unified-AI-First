@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import MpEmptyState from '@/components/MpEmptyState.vue'
+import MpPageHeader from '@/components/MpPageHeader.vue'
 import ScopeBadge from '@/components/sellingPlans/ScopeBadge.vue'
 import SubStatusChip from '@/components/sellingPlans/SubStatusChip.vue'
 import { formatMoney } from '@/maropay/money'
 import { formatDate, useSellingPlansStore } from '@/stores/useSellingPlans'
 import { useSubscriptionOpsStore } from '@/stores/useSubscriptionOps'
 
-// Stubs where the pilot merchant's usage is unknown: bundles, rewards and referrals, and the
-// helpdesk card a support agent would see (the pilot merchant uses a separate helpdesk today).
+// Settings › Subscriptions › Helpdesk card: a preview of the subscription card a
+// support agent sees next to a ticket (the pilot merchant uses a separate helpdesk today).
 
 const plans = useSellingPlansStore()
 const ops = useSubscriptionOpsStore()
@@ -23,9 +23,10 @@ const next = computed(() => ops.project(s.value, 1)[0])
 </script>
 
 <template>
-  <div class="more">
+  <div class="d-flex flex-column ga-5">
+    <MpPageHeader eyebrow="Settings · Subscriptions" title="Helpdesk Card" subtitle="The subscription summary and quick actions a support agent sees next to a ticket." />
     <v-card variant="flat" border rounded="lg" class="pa-5">
-      <div class="d-flex align-center ga-2 mb-2"><h2 class="text-h6 font-weight-bold">Helpdesk subscription card</h2><ScopeBadge scope="Pilot unknown" /></div>
+      <div class="d-flex align-center ga-2 mb-2"><h2 class="text-h6 font-weight-bold">Preview</h2><ScopeBadge scope="Pilot unknown" /></div>
       <p class="text-body-2 text-medium-emphasis">What a support agent sees next to a ticket (the pilot merchant uses a separate helpdesk). Compact, with the actions agents use most.</p>
       <v-select v-model="ticketSub" :items="subItems" label="Ticket from" density="compact" hide-details class="mb-4" style="max-width: 300px" />
 
@@ -46,28 +47,10 @@ const next = computed(() => ops.project(s.value, 1)[0])
         </div>
       </div>
     </v-card>
-
-    <v-card variant="flat" border rounded="lg" class="pa-5">
-      <div class="d-flex align-center ga-2 mb-2"><h2 class="text-h6 font-weight-bold">Rewards and referrals</h2><ScopeBadge scope="Pilot unknown" /></div>
-      <MpEmptyState icon="gift" title="Placeholder" description="Pilot usage unknown. Points for subscription orders, a referral link in the portal and rewards on renewals would sit here once we know what the pilot merchant runs today." />
-    </v-card>
-
-    <v-card variant="flat" border rounded="lg" class="pa-5">
-      <div class="d-flex align-center ga-2 mb-2"><h2 class="text-h6 font-weight-bold">Bundles</h2><ScopeBadge scope="Pilot unknown" /></div>
-      <v-switch v-model="ops.bundlesEnabled" color="primary" inset hide-details density="compact" label="Subscription bundles (build-a-box)" />
-      <MpEmptyState v-if="ops.bundlesEnabled" icon="boxes" title="Bundle builder: placeholder" description="Pilot usage unknown. Shoppers would pick several products into one subscription box with a box-level discount." />
-      <p v-else class="text-body-2 text-medium-emphasis mt-2">Off. Turn it on to see where the bundle builder would go.</p>
-    </v-card>
   </div>
 </template>
 
 <style scoped>
-.more {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
-  gap: var(--mp-space-16);
-  align-items: start;
-}
 .hd-card {
   max-width: 380px;
   border: 1px solid rgb(var(--v-theme-on-surface), 0.15);

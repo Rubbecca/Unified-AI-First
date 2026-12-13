@@ -153,6 +153,16 @@ export interface MerchantAlert {
   resolved: boolean
 }
 
+export interface AutomationError {
+  subscriptionId: string
+  customer: string
+  kind: OpsEventKind
+  label: string
+  detail: string
+  nextStep: string
+  retryDate?: string
+}
+
 /** Rebuild record for a simulated renewal order (Commerce isn't persisted). */
 interface RenewalOrderRecord {
   id: number
@@ -1192,7 +1202,28 @@ export const useSubscriptionOpsStore = defineStore('subscriptionOps', () => {
     clockOffsetDays.value = 0
   }
 
+  /** Subscriptions the automation could not renew as planned, newest first. */
+  const automationErrors = computed<AutomationError[]>(() => {
+    const out: AutomationError[] = []
+    for (const s of plans.subscriptions) {
+      if (s.status === 'cancelled') continue
+      if (s.blockedReason) {
+        out.push({ subscriptionId: s.id, customer: s.customerName, kind: 'blocked', label: 'Charge blocked', detail: s.blockedReason, nextStep: 'Change the product or variant, then retry.' })
+      }
+      const r = s.recovery
+      if (r && r.state !== 'recovered') {
+        const label = r.state === 'hard_decline' ? 'Hard decline' : r.state === 'exhausted' ? 'Retries used up' : 'Payment retrying'
+        const nextStep = r.state === 'retrying'
+          ? 'Retrying on the recovery schedule. The customer has the card update email.'
+          : 'Waiting for the customer to add a new card.'
+        out.push({ subscriptionId: s.id, customer: s.customerName, kind: r.state === 'retrying' ? 'payment_failed' : r.state === 'hard_decline' ? 'hard_decline' : 'retries_exhausted', label, detail: r.declineReason ?? '', nextStep, retryDate: r.state === 'retrying' ? r.nextRetryDate : undefined })
+      }
+    }
+    return out
+  })
+
   return {
+    automationErrors,
     rules, sortedRules, events, ruleSettings, recovery, shipping, widgets, widgetAssignments, segments, bundlesEnabled,
     alerts, renewalOrders, shopperCurrency, rechargeChargingDisabledAt, report,
     ruleById, versionOf, matchRule, subscribersOn, productTitle, variantExists, unitPriceOf, contentsOf, actionText,

@@ -45,7 +45,7 @@ const maxStep = computed(() => Math.max(1, ...r.value.byStep.map((b) => b.starte
       <h3 class="text-subtitle-1 font-weight-bold mb-1">Subscribers per rule step</h3>
       <p class="text-body-2 text-medium-emphasis">Still on the starter (can or kit) vs. already swapped to refills.</p>
       <div v-for="b in r.byStep" :key="b.rule.id" class="step-row">
-        <router-link :to="`${base}/rules/${b.rule.id}`" class="step-row__name text-body-2">{{ b.rule.name }}</router-link>
+        <router-link :to="`${base}/automation/rules/${b.rule.id}`" class="step-row__name text-body-2">{{ b.rule.name }}</router-link>
         <div class="step-row__bar" role="img" :aria-label="`${b.starter} on starter, ${b.done} on refills`">
           <span class="seg seg--starter" :style="{ width: `${(b.starter / maxStep) * 100}%` }" />
           <span class="seg seg--done" :style="{ width: `${(b.done / maxStep) * 100}%` }" />

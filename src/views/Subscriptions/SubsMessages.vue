@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useRoute } from 'vue-router'
-import MpAlert from '@/components/MpAlert.vue'
+import { useRoute, useRouter } from 'vue-router'
+import MpPageHeader from '@/components/MpPageHeader.vue'
 import ScopeBadge from '@/components/sellingPlans/ScopeBadge.vue'
 import { formatMoney } from '@/maropay/money'
 import { formatDate, useSellingPlansStore } from '@/stores/useSellingPlans'
 import { useSubscriptionOpsStore } from '@/stores/useSubscriptionOps'
 import type { ScopeTag } from '@/stores/useSubscriptionOps'
 
-// Subscription messages: previews of the event emails, filled from a real
-// subscriber so the upcoming-order email shows the post-rule contents. Sent
-// through Maropost Marketing (the pilot merchant uses another email tool today).
+// Marketing › Transactional Email › a subscription flow. Previews the event
+// emails filled from a real subscriber, so the upcoming-order email shows the
+// post-rule contents. Opened from the Transactional Email list (category
+// "Subscriptions"); the pilot merchant uses another email tool today.
 
 const plans = useSellingPlansStore()
 const ops = useSubscriptionOpsStore()
 const route = useRoute()
+const router = useRouter()
 
 const subId = ref('sub-2001')
 const subItems = computed(() => plans.subscriptions.map((s) => ({ title: `${s.customerName} · ${s.planLabel}`, value: s.id })))
@@ -61,23 +63,31 @@ const emails = computed<Email[]>(() => {
   ].map((e) => ({ ...e, lines: e.lines.filter(Boolean) })) as Email[]
 })
 
-const selected = ref('upcoming')
+const selected = computed(() => String(route.params.emailKey ?? 'upcoming'))
 const current = computed(() => emails.value.find((e) => e.key === selected.value) ?? emails.value[0]!)
+const listLink = computed(() => ({ name: 'TransactionalEmail', params: { accountId: route.params.accountId }, query: { category: 'Subscriptions' } }))
+function select(key: string): void {
+  router.replace({ name: 'SubscriptionEmailPreview', params: { accountId: route.params.accountId, emailKey: key } })
+}
 </script>
 
 <template>
   <div class="d-flex flex-column ga-4">
+    <MpPageHeader eyebrow="Marketing · Transactional Email" :title="`Subscription: ${current.name}`" :subtitle="`Trigger: ${current.trigger}`">
+      <template #actions>
+        <v-btn variant="text" class="text-none" prepend-icon="arrow-left" :to="listLink">All subscription emails</v-btn>
+      </template>
+    </MpPageHeader>
     <div class="d-flex flex-wrap align-center ga-3">
-      <h2 class="text-h6 font-weight-bold">Subscription messages</h2>
-      <ScopeBadge scope="P1" />
+      <ScopeBadge :scope="current.scope" />
+      <span class="text-body-2 text-medium-emphasis">Triggered by Commerce › Subscriptions. The pilot merchant sends these through another email tool today; the content and triggers move across.</span>
       <v-spacer />
       <v-select v-model="subId" :items="subItems" label="Preview with subscriber" density="compact" hide-details style="max-width: 340px" />
     </div>
-    <MpAlert tone="info">Sent through <strong>Maropost Marketing</strong>. The pilot merchant sends these through another email tool today; the content and triggers move across.</MpAlert>
 
     <div class="messages">
-      <v-list density="comfortable" class="messages__list" border rounded="lg" aria-label="Emails">
-        <v-list-item v-for="e in emails" :key="e.key" :active="e.key === selected" color="primary" @click="selected = e.key">
+      <v-list density="comfortable" class="messages__list" border rounded="lg" aria-label="Subscription emails">
+        <v-list-item v-for="e in emails" :key="e.key" :active="e.key === selected" color="primary" @click="select(e.key)">
           <v-list-item-title>{{ e.name }}</v-list-item-title>
           <v-list-item-subtitle>{{ e.trigger }}</v-list-item-subtitle>
           <template #append><ScopeBadge :scope="e.scope" /></template>
@@ -89,7 +99,7 @@ const current = computed(() => emails.value.find((e) => e.key === selected.value
           <div><span class="text-medium-emphasis">From</span> Northleaf Nutrition &lt;hello@northleaf.example&gt;</div>
           <div><span class="text-medium-emphasis">To</span> {{ sub.customerName }} &lt;{{ sub.customerEmail }}&gt;</div>
           <div><span class="text-medium-emphasis">Subject</span> <strong>{{ current.subject }}</strong></div>
-          <div class="text-caption text-medium-emphasis">Via Maropost Marketing · trigger: {{ current.trigger }}</div>
+          <div class="text-caption text-medium-emphasis">Transactional flow · trigger: {{ current.trigger }}</div>
         </div>
         <div class="email__body">
           <div class="email__brand">Northleaf Nutrition</div>

@@ -163,7 +163,7 @@ function doReset() {
 <template>
   <div class="h-100 d-flex flex-column ga-5">
     <MpPageHeader
-      eyebrow="Commerce · Products"
+      eyebrow="Commerce · Subscriptions"
       title="Subscription plans"
       subtitle="Let shoppers subscribe and save: they buy a product on a repeating schedule at a discount."
     >
