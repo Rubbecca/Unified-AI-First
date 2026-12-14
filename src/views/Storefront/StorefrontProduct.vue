@@ -48,10 +48,10 @@ const variant = computed(() => variants.value.find((v) => v.id === variantId.val
 const basePrice = computed(() => variant.value?.price || product.value?.price || '0')
 /** One-time unit price as a decimal string in the shopper's currency. */
 const unitPrice = computed(() => fromBase(basePrice.value, currency.value))
-/** The widget configuration this product uses (Settings › Subscriptions › Product Page Widgets). */
+/** The widget configuration this product uses (store-wide widget configuration). */
 const widgetConfig = computed(() => (product.value ? ops.widgetFor(product.value.id) : undefined))
 const upsell = ref(false)
-/** Fixed-quantity plans (the pilot merchant: 3-month supply) are bought one delivery at a time. */
+/** Fixed-quantity plans (e.g. the 3-month supply) are bought one delivery at a time. */
 const fixedQty = computed(() => (choice.value?.plan.quantity ?? 1) > 1)
 
 // ── Subscribe and save ───────────────────────────────────────────────
@@ -65,7 +65,7 @@ const oneTimeUnit = computed(() => parseDecimal(unitPrice.value, currency.value)
 const unit = computed(() => (product.value
   ? choice.value ? discountedMoney(unitPrice.value, choice.value.option.discountPct, currency.value) : oneTimeUnit.value
   : null))
-/** Fixed-quantity plans show the price of one delivery (the pilot merchant: 880 kr for the 3-month supply). */
+/** Fixed-quantity plans show the price of one delivery (e.g. 880 kr for the 3-month supply). */
 const shownPrice = computed(() => {
   const c = choice.value
   const p = product.value
@@ -101,7 +101,7 @@ watch(qty, (value) => {
   else if (value > MAX_QTY) qty.value = MAX_QTY
 })
 
-/** The cart record for the chosen plan, with the pilot merchant's fixed quantity, delivery price, first box and "Renews as". */
+/** The cart record for the chosen plan, with the plan's fixed quantity, delivery price, first box and "Renews as". */
 function subscriptionLine() {
   const c = choice.value
   const p = product.value

@@ -13,19 +13,18 @@ import { clockOffsetDays, nowIso } from './subscriptions/clock'
 import { BASE_CURRENCY, DEFAULT_SHIPPING_ZONES, convert, fromBase, liveRate, zoneFor } from './subscriptions/currency'
 import type { ShippingZone } from './subscriptions/currency'
 
-// Subscription operations for the pilot merchant / Recharge parity build: renewal rules
-// (automation), the renewal simulator and its event log, failed payment
-// recovery, shipping on renewals, widget configurations, segments, migration
-// state and reporting. It works on the subscriptions held in useSellingPlans and
+// Subscription operations: renewal rules (automation), the renewal simulator
+// and its event log, failed payment recovery, shipping on renewals, widget
+// configurations, segments and reporting. It works on the subscriptions held in useSellingPlans and
 // hooks into it for sign-ups, skips and card updates.
 //
 // Mock data and mock payments only. Persists to localStorage; `resetAll()`
-// restores the pilot seed and the real date.
+// restores the demo seed and the real date.
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 /** Scope badge on every new screen. */
-export type ScopeTag = 'P0' | 'P1' | 'P2' | 'Pilot unknown'
+export type ScopeTag = 'P0' | 'P1' | 'P2'
 
 export type RuleTemplate =
   | 'starter_to_refill' | 'trial_to_subscription' | 'welcome_offer'
@@ -76,8 +75,8 @@ export interface RenewalRule {
   trigger: RuleTrigger
   versions: RuleVersion[]
   lastRunAt?: string
-  /** What we don't know about the pilot merchant's version of this rule. */
-  pilotNote?: string
+  /** A short note shown under the rule in the list. */
+  note?: string
 }
 
 export type OpsEventKind =
@@ -260,7 +259,7 @@ function v1(steps: RuleStep[], extra: Partial<RuleVersion> = {}): RuleVersion[] 
   return [{ version: 1, createdAt: SEED_AT, steps, loop: false, ...extra }]
 }
 
-/** Six active rules, matching the pilot merchant's count: five can-to-refill swaps and one general swap. */
+/** Six active rules: five can-to-refill swaps and one general swap. */
 function seedRules(): RenewalRule[] {
   return [
     { id: 'rule-monthly-can', name: 'Monthly: Can → Bag (refill)', template: 'starter_to_refill', status: 'active', priority: 1,
@@ -269,16 +268,14 @@ function seedRules(): RenewalRule[] {
       trigger: { productId: CALM_ID, variantId: VARIANT_CAN, planId: 'plan-3month' }, versions: v1([swapStep(VARIANT_BAG)]), lastRunAt: `${addInterval(today(), { count: 1, unit: 'week' }, -2)}T06:00:00.000Z` },
     { id: 'rule-3m-kit', name: '3-month: starter kit → 3 refills', template: 'starter_to_refill', status: 'active', priority: 3,
       trigger: { productId: STARTER_KIT_ID, planId: 'plan-3month' }, versions: v1([swapStep(VARIANT_BAG, CALM_ID, 3)]),
-      pilotNote: 'Used when the first box is sold as a kit SKU (Option A).' },
+      note: 'Used when the first box is sold as a kit SKU (Option A).' },
     { id: 'rule-legacy-monthly', name: 'Monthly (2025): Can → Bag (refill)', template: 'starter_to_refill', status: 'active', priority: 4,
-      trigger: { productId: CALM_ID, variantId: VARIANT_CAN, planId: 'plan-monthly-legacy' }, versions: v1([swapStep(VARIANT_BAG)]), lastRunAt: '2026-11-02T06:00:00.000Z',
-      pilotNote: 'Pilot unknown: we assume the older Recharge plans carry their own swap rules.' },
+      trigger: { productId: CALM_ID, variantId: VARIANT_CAN, planId: 'plan-monthly-legacy' }, versions: v1([swapStep(VARIANT_BAG)]), lastRunAt: '2026-11-02T06:00:00.000Z' },
     { id: 'rule-legacy-3m', name: '3-month (2025): first box → 3 refills', template: 'starter_to_refill', status: 'active', priority: 5,
-      trigger: { productId: CALM_ID, variantId: VARIANT_CAN, planId: 'plan-3month-legacy' }, versions: v1([swapStep(VARIANT_BAG)]),
-      pilotNote: 'Pilot unknown: we assume the older Recharge plans carry their own swap rules.' },
+      trigger: { productId: CALM_ID, variantId: VARIANT_CAN, planId: 'plan-3month-legacy' }, versions: v1([swapStep(VARIANT_BAG)]) },
     { id: 'rule-general', name: 'General: any plan, Can → Bag (refill)', template: 'custom', status: 'active', priority: 6,
       trigger: { productId: CALM_ID, variantId: VARIANT_CAN }, versions: v1([swapStep(VARIANT_BAG)]),
-      pilotNote: 'Pilot unknown: what the pilot merchant’s general swap rule covers. Modelled as a catch-all for any plan.' },
+      note: 'Catch-all for any plan without its own rule.' },
   ]
 }
 
@@ -330,7 +327,6 @@ interface Persisted {
   renewalOrders: RenewalOrderRecord[]
   nextOrderSeq: number
   shopperCurrency: string
-  rechargeChargingDisabledAt: string | null
 }
 
 function load(): Partial<Persisted> | null {
@@ -360,15 +356,14 @@ export const useSubscriptionOpsStore = defineStore('subscriptionOps', () => {
   const renewalOrders = ref<RenewalOrderRecord[]>(saved?.renewalOrders ?? [])
   const nextOrderSeq = ref<number>(saved?.nextOrderSeq ?? 10100)
   const shopperCurrency = ref<string>(saved?.shopperCurrency ?? BASE_CURRENCY)
-  const rechargeChargingDisabledAt = ref<string | null>(saved?.rechargeChargingDisabledAt ?? null)
 
-  watch([rules, events, ruleSettings, recovery, shipping, widgets, widgetAssignments, segments, bundlesEnabled, alerts, renewalOrders, nextOrderSeq, shopperCurrency, rechargeChargingDisabledAt], () => {
+  watch([rules, events, ruleSettings, recovery, shipping, widgets, widgetAssignments, segments, bundlesEnabled, alerts, renewalOrders, nextOrderSeq, shopperCurrency], () => {
     try {
       localStorage.setItem(KEY, JSON.stringify({
         rules: rules.value, events: events.value, ruleSettings: ruleSettings.value, recovery: recovery.value,
         shipping: shipping.value, widgets: widgets.value, widgetAssignments: widgetAssignments.value, segments: segments.value,
         bundlesEnabled: bundlesEnabled.value, alerts: alerts.value, renewalOrders: renewalOrders.value,
-        nextOrderSeq: nextOrderSeq.value, shopperCurrency: shopperCurrency.value, rechargeChargingDisabledAt: rechargeChargingDisabledAt.value,
+        nextOrderSeq: nextOrderSeq.value, shopperCurrency: shopperCurrency.value,
       } satisfies Persisted))
     } catch {
       // Storage blocked: the demo lasts for this page view.
@@ -939,7 +934,7 @@ export const useSubscriptionOpsStore = defineStore('subscriptionOps', () => {
     merchantLog(s, 'Changed next order date', `${formatDate(from)} → ${formatDate(date)}`)
   }
 
-  /** One click: the next order moves a month later (the pilot merchant does this by hand in Recharge today). */
+  /** One click: the next order moves a month later. */
   function moveMonthAhead(id: string): void {
     const s = plans.subscriptionById(id)
     if (!s?.nextOrderDate) return
@@ -1139,18 +1134,6 @@ export const useSubscriptionOpsStore = defineStore('subscriptionOps', () => {
     return widgets.value.find((w) => w.id === id)
   }
 
-  // ── Migration ──
-
-  function importSubscription(s: ShopperSubscription): void {
-    plans.subscriptions.unshift(s)
-    emit('imported', 'Imported from Recharge', s, { detail: `${s.planLabel} · ${contentsOf(s.productId, s.variantId, s.qty)} · rule step ${s.ruleStepsDone ?? 0}` })
-  }
-
-  function goLive(): void {
-    rechargeChargingDisabledAt.value = nowIso()
-    emit('imported', 'Go live: Recharge charging disabled', undefined, { detail: 'Maropost now charges imported subscribers on their next charge dates' })
-  }
-
   // ── Reporting ──
 
   const report = computed(() => {
@@ -1169,7 +1152,7 @@ export const useSubscriptionOpsStore = defineStore('subscriptionOps', () => {
     })
     return {
       active: active.length, live: live.length, cancelled: cancelled.length,
-      // Mock baseline: the pilot merchant's share of revenue from subscriptions (not known). Shown as a placeholder trend.
+      // Mock baseline for the share of revenue from subscriptions. Shown as a placeholder trend.
       revenueShare: 0.62,
       churn: subs.length ? cancelled.length / subs.length : 0,
       mrrSek,
@@ -1198,7 +1181,6 @@ export const useSubscriptionOpsStore = defineStore('subscriptionOps', () => {
     renewalOrders.value = []
     nextOrderSeq.value = 10100
     shopperCurrency.value = BASE_CURRENCY
-    rechargeChargingDisabledAt.value = null
     clockOffsetDays.value = 0
   }
 
@@ -1225,13 +1207,13 @@ export const useSubscriptionOpsStore = defineStore('subscriptionOps', () => {
   return {
     automationErrors,
     rules, sortedRules, events, ruleSettings, recovery, shipping, widgets, widgetAssignments, segments, bundlesEnabled,
-    alerts, renewalOrders, shopperCurrency, rechargeChargingDisabledAt, report,
+    alerts, renewalOrders, shopperCurrency, report,
     ruleById, versionOf, matchRule, subscribersOn, productTitle, variantExists, unitPriceOf, contentsOf, actionText,
     ruleOrderCount, previewVersion, subscriptionLineFor, renewalMoneyFor, shippingSek, shippingLabel, segmentPct, project, renewsAsFor, renewsAsForChoice, firstBoxFor,
     emit, attachRule, processCharge, runDue, advanceDays, advanceTo, cancelBlockedUntil, nextAttemptDate, checkMinimums,
     moveDate, moveMonthAhead, changeProduct, merchantQuantity, merchantFrequency, merchantPause, merchantResume, merchantCancel,
     reactivate, acceptSaveOffer, recordSaved, recordShopperCancel,
     createRule, updateRule, setRuleStatus, moveRule, deleteRule,
-    setShopperCurrency, localPrice, widgetFor, importSubscription, goLive, resetAll,
+    setShopperCurrency, localPrice, widgetFor, resetAll,
   }
 })

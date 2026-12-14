@@ -11,7 +11,7 @@ import type { ScopeTag } from '@/stores/useSubscriptionOps'
 // Marketing › Transactional Email › a subscription flow. Previews the event
 // emails filled from a real subscriber, so the upcoming-order email shows the
 // post-rule contents. Opened from the Transactional Email list (category
-// "Subscriptions"); the pilot merchant uses another email tool today.
+// "Subscriptions").
 
 const plans = useSellingPlansStore()
 const ops = useSubscriptionOpsStore()
@@ -80,7 +80,7 @@ function select(key: string): void {
     </MpPageHeader>
     <div class="d-flex flex-wrap align-center ga-3">
       <ScopeBadge :scope="current.scope" />
-      <span class="text-body-2 text-medium-emphasis">Triggered by Commerce › Subscriptions. The pilot merchant sends these through another email tool today; the content and triggers move across.</span>
+      <span class="text-body-2 text-medium-emphasis">Triggered by Commerce › Subscriptions.</span>
       <v-spacer />
       <v-select v-model="subId" :items="subItems" label="Preview with subscriber" density="compact" hide-details style="max-width: 340px" />
     </div>

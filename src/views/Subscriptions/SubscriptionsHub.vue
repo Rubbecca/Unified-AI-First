@@ -40,7 +40,7 @@ const simulated = computed(() => clockOffsetDays.value !== 0)
 
 function reset(): void {
   ops.resetAll()
-  toast.success('Demo data reset to the pilot seed')
+  toast.success('Demo data reset')
 }
 </script>
 
@@ -57,7 +57,7 @@ function reset(): void {
         </span>
         <v-btn variant="text" class="text-none" prepend-icon="settings" :to="`/accounts/${route.params.accountId}/settings/subscriptions`">Settings</v-btn>
         <MpRowActionsMenu ariaLabel="More actions">
-          <MpMenuItem title="Reset demo to pilot seed" icon="rotate-ccw" @click="reset" />
+          <MpMenuItem title="Reset demo data" icon="rotate-ccw" @click="reset" />
         </MpRowActionsMenu>
       </template>
       <template #tabs>

@@ -100,7 +100,7 @@ const headers = [
       <template #item.customerName="{ item }">
         <div class="py-2">
           <div class="text-body-2 font-weight-medium text-primary">{{ item.customerName }}</div>
-          <div class="text-caption text-medium-emphasis">{{ item.customerEmail }}<template v-if="item.source === 'recharge_import'"> · imported</template></div>
+          <div class="text-caption text-medium-emphasis">{{ item.customerEmail }}</div>
         </div>
       </template>
       <template #item.nextOrderDate="{ item }">{{ formatDate(item.nextOrderDate) }}</template>

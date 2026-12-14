@@ -847,7 +847,7 @@ function supplement(id: number, name: string, price: string, description: string
 const PRODUCT_TAGS: string[][] = [['Bestseller'], ['New arrival'], ['Gift idea', 'Bestseller'], [], ['Eco'], ['Consumable']]
 
 /**
- * The pilot merchant's subscription catalogue (useSellingPlans pilot seed): Calm Blend with a Can
+ * The demo subscription catalogue (useSellingPlans demo seed): Calm Blend with a Can
  * and a Bag (refill), and the starter kit SKU used for Option A of the mixed
  * first box (1 can + 2 refills). Prices are SEK, tax included.
  */

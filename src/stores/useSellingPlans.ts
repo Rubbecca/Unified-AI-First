@@ -49,7 +49,7 @@ export interface SellingPlan {
   /** Plan options, each with its own discount. One is the default. */
   options: PlanOption[]
   status: PlanStatus
-  /** Fixed quantity per delivery (the pilot merchant: 1 on Monthly, 3 on the 3-month supply). Undefined = shopper picks. */
+  /** Fixed quantity per delivery (e.g. 1 on Monthly, 3 on the 3-month supply). Undefined = shopper picks. */
   quantity?: number
   /** Minimum commitment in months before the shopper can cancel. Undefined = none. */
   minimumMonths?: number
@@ -68,12 +68,12 @@ export interface ProductPlanAssignment {
   excludedVariantIds: number[]
   /**
    * Variant-level plans: variant id → plan ids. When set for a variant, it
-   * replaces planIds for that variant (the pilot merchant: the 3-month supply is on the Can only).
+   * replaces planIds for that variant (e.g. the 3-month supply is on the Can only).
    */
   variantPlanIds?: Record<string, string[]>
   /**
    * A delivery price that overrides the discount maths, keyed `planId:variantId`
-   * (SEK, tax included). The pilot merchant's live PDP shows 880 kr for the 3-month supply.
+   * (SEK, tax included), e.g. 880 kr for the 3-month supply.
    */
   priceOverrides?: Record<string, string>
 }
@@ -160,7 +160,7 @@ export interface ShopperSubscription {
   cancelledAt?: string
   cancelReason?: string
   activity: SubscriptionActivity[]
-  // ── Added for the pilot merchant / Recharge parity build ──
+  // ── Subscriptions operations fields ──
   /** Shopper's currency: recurring orders charge in it. Prices are held in SEK. Default SEK. */
   currency?: string
   /** ISO country of the delivery address (shipping zone). Default SE. */
@@ -191,7 +191,7 @@ export interface ShopperSubscription {
   oneTimeAddOns?: { onOrder: number; title: string; qty: number; price: string }[]
   /** A save offer accepted in the cancel flow: extra % off for the next N orders. */
   saveOffer?: { pct: number; ordersLeft: number }
-  source?: 'storefront' | 'recharge_import' | 'seed'
+  source?: 'storefront' | 'import' | 'seed'
   reactivatedAt?: string
 }
 
@@ -351,17 +351,17 @@ export function track(event: string, props: Record<string, unknown> = {}): void 
 
 const SEED_TIME = '2026-03-01T09:00:00.000Z'
 
-// ── pilot seed ──────────────────────────────────────────────────────────────────
-// Seeded from how Northleaf Nutrition runs subscriptions on Recharge today: one product
+// ── demo seed ──────────────────────────────────────────────────────────────────
+// Northleaf Nutrition demo store: one product
 // (Calm Blend) with a Can and a Bag (refill), two variant-level plans, six renewal
 // rules (useSubscriptionOps) and ~25 subscribers in a mix of states. Prices are
-// SEK and include tax. Where the pilot merchant's setup is unknown the UI says so.
+// SEK and include tax. 
 
 export const CALM_ID = 7001
 export const STARTER_KIT_ID = 7002
 export const VARIANT_CAN = 1
 export const VARIANT_BAG = 2
-/** A Bag 2-pack the pilot merchant used to sell; removed from the catalogue. Subscriptions on it can't renew. */
+/** A Bag 2-pack the store used to sell; removed from the catalogue. Subscriptions on it can't renew. */
 export const VARIANT_REMOVED = 3
 
 /** Short shopper names for box contents: "1 can + 2 refills". */
@@ -405,7 +405,7 @@ function seedAssignments(): ProductPlanAssignment[] {
       productId: CALM_ID, planIds: ['plan-monthly', 'plan-3month'], purchaseOption: 'both', excludedVariantIds: [],
       // Variant-level plans: the 3-month supply starts with a can, so it's on the Can only.
       variantPlanIds: { [VARIANT_CAN]: ['plan-monthly', 'plan-3month'], [VARIANT_BAG]: ['plan-monthly'] },
-      // The pilot merchant's live PDP price for the 3-month supply. The discount maths gives 879,90 kr.
+      // Delivery price for the 3-month supply. The discount maths gives 879,90 kr.
       priceOverrides: { [`plan-3month:${VARIANT_CAN}`]: '880.00' },
     },
     // Option A: the starter kit SKU (1 can + 2 refills) carries the 3-month plan.
@@ -595,7 +595,7 @@ function seedSelfService(): SelfServiceSettings {
 // ── Store ─────────────────────────────────────────────────────────────────────
 
 // v2: discounts moved from the plan onto each plan option.
-// v3: pilot seed (Calm Blend, variant-level plans, renewal rules).
+// v3: demo seed (Calm Blend, variant-level plans, renewal rules).
 const KEY = 'mp.sellingPlans.v3'
 
 interface Persisted {

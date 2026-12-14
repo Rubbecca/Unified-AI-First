@@ -187,7 +187,7 @@ const editHref = computed(() => (buyNow.value ? `/products/${productHandle(buyNo
 const contact = reactive({ email: 'ava.brown@example.com', news: false, createAccount: false })
 const delivery = ref<'ship' | 'pickup'>('ship')
 const address = reactive({ firstName: 'Elsa', lastName: 'Lindqvist', address1: 'Storgatan 12', city: 'Stockholm', region: '', postcode: '114 51', country: 'Sweden' })
-// The pilot merchant ships to all countries; the demo lists the ones with a shipping zone.
+// The store ships to all countries; the demo lists the ones with a shipping zone.
 const COUNTRIES = SHIP_COUNTRIES.map((c) => c.name)
 /** The delivery country's ISO code: picks the shipping zone for recurring orders. */
 const countryCode = computed(() => SHIP_COUNTRIES.find((c) => c.name === address.country)?.code ?? 'SE')
@@ -209,7 +209,7 @@ function fillAddress(line: string): void {
     ? [line.split(', ').slice(0, 2).join(', '), ...line.split(', ').slice(2)]
     : line.split(', ')
   const [region = '', postcode = ''] = regionZip.split(' ')
-  // The pilot merchant demo: the saved address's country follows the shopper's currency (SEK → Sweden, EUR → Germany).
+  // Demo: the saved address's country follows the shopper's currency (SEK → Sweden, EUR → Germany).
   Object.assign(address, { address1: street, city, region, postcode, country: SHIP_COUNTRIES.find((c) => c.currency === storefront.currency.value)?.name ?? 'Sweden' })
 }
 watch(signedIn, (isIn) => {

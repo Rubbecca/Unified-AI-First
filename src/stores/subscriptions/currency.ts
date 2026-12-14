@@ -1,5 +1,5 @@
 // Store currency, presentment currencies and shipping zones for the
-// subscriptions prototype (seeded from the pilot merchant's setup: base SEK, 13 presentment
+// subscriptions prototype (demo setup: base SEK, 13 presentment
 // currencies, prices include tax, ships everywhere). Rates are illustrative.
 // Pure helpers only: no store imports, so any module can use them.
 
@@ -83,7 +83,7 @@ export type ShippingZoneId = 'sweden' | 'eu' | 'cyprus_malta' | 'iceland' | 'uk'
 export interface ShippingZone {
   id: ShippingZoneId
   name: string
-  /** Fallback flat rate per order in SEK (mock values; the pilot merchant's real rates not known). */
+  /** Fallback flat rate per order in SEK (mock values). */
   rate: string
   countries: string[]
 }

@@ -67,13 +67,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     // Commerce › Subscriptions keeps the day-to-day work; its setup lives here.
     title: 'Subscriptions',
     items: [
-      { slug: 'subs-general', label: 'Store, Currency & Shipping', routeName: 'SettingsSubsGeneral' },
-      { slug: 'subs-plans', label: 'Plans by Variant', routeName: 'SettingsSubsPlans' },
-      { slug: 'subs-payments', label: 'Failed Payments', routeName: 'SettingsSubsPayments' },
-      { slug: 'subs-widgets', label: 'Product Page Widgets', routeName: 'SettingsSubsWidgets' },
-      { slug: 'subs-portal', label: 'Customer Portal', routeName: 'SettingsSubsPortal' },
-      { slug: 'subs-incentives', label: 'Incentives & Bundles', routeName: 'SettingsSubsIncentives' },
-      { slug: 'subs-helpdesk', label: 'Helpdesk Card', routeName: 'SettingsSubsHelpdesk' },
+      { slug: 'subscriptions', label: 'Renewals & Customer Portal', routeName: 'SettingsSubscriptions' },
     ],
   },
   {

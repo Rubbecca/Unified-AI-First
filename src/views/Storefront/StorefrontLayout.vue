@@ -57,9 +57,9 @@ function link(href: string): string {
 
 const channel = computed(() => found.value!)
 const theme = computed(() => (found.value ? themes.themeForChannel(found.value.id) : undefined))
-// pilot build: the demo store reads as Northleaf Nutrition.
+// Subscriptions demo: the store reads as Northleaf Nutrition.
 const chrome = computed(() => ({ ...storefronts.chromeFor(channel.value), wordmark: 'Northleaf Nutrition', wordmarkIcon: '' }))
-// pilot build: the store's base currency is SEK; shoppers pick one of 13 presentment currencies.
+// Subscriptions demo: the store's base currency is SEK; shoppers pick one of 13 presentment currencies.
 const currency = computed(() => ops.shopperCurrency)
 function setCurrency(code: string): void {
   ops.setShopperCurrency(code, cart.carts)

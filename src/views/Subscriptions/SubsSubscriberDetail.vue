@@ -13,8 +13,7 @@ import { countryName } from '@/stores/subscriptions/currency'
 import { useSubscriptionOpsStore } from '@/stores/useSubscriptionOps'
 
 // Subscriber detail (merchant): timeline of orders and rule steps, the next
-// orders after rules, and every change a merchant makes by hand today in
-// Recharge — next date (with one-click "move a month ahead"), product,
+// orders after rules, and every change a merchant makes by hand: next date (with one-click "move a month ahead"), product,
 // quantity, frequency, pause, cancel, reactivate — plus payment status.
 
 const route = useRoute()
@@ -126,7 +125,7 @@ const portalLink = computed(() => (sub.value?.customerEmail === DEMO_SHOPPER.ema
           <ScopeBadge scope="P0" />
         </div>
         <div class="text-body-2 text-medium-emphasis">
-          {{ sub.customerEmail }} · {{ countryName(sub.country) }} · charges in {{ sub.currency ?? 'SEK' }} · {{ sub.id }}<template v-if="sub.source === 'recharge_import'"> · imported from Recharge</template>
+          {{ sub.customerEmail }} · {{ countryName(sub.country) }} · charges in {{ sub.currency ?? 'SEK' }} · {{ sub.id }}
         </div>
       </div>
       <v-btn v-if="portalLink" variant="outlined" class="text-none" prepend-icon="external-link" :href="portalLink" target="_blank">Open shopper portal</v-btn>

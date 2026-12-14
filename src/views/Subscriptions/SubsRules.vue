@@ -120,10 +120,7 @@ const active = computed(() => ops.rules.filter((r) => r.status === 'active').len
               <router-link :to="`${base}/automation/rules/${r.id}`" class="font-weight-medium text-primary text-decoration-none">{{ r.name }}</router-link>
               <div class="text-caption text-medium-emphasis">When: {{ triggerText(r) }}</div>
               <div class="text-caption">{{ stepsSummary(r) }}</div>
-              <div v-if="r.pilotNote" class="d-flex align-center ga-1 mt-1">
-                <ScopeBadge scope="Pilot unknown" />
-                <span class="text-caption text-medium-emphasis">{{ r.pilotNote }}</span>
-              </div>
+              <div v-if="r.note" class="text-caption text-medium-emphasis mt-1">{{ r.note }}</div>
             </td>
             <td>
               <div class="d-flex align-center ga-1">
@@ -174,9 +171,6 @@ const active = computed(() => ops.rules.filter((r) => r.status === 'active').len
         <p class="text-caption text-medium-emphasis rule-settings__hint">A merchant change always ends the rule, so the merchant’s choice isn’t swapped back.</p>
         <v-switch v-model="settings.rulesOnPrepaid" color="primary" inset hide-details density="compact"
           label="Rules work on prepaid plans" />
-        <p class="text-caption text-medium-emphasis rule-settings__hint">
-          <ScopeBadge scope="Pilot unknown" /> None of the pilot merchant’s plans are prepaid today, as far as we know.
-        </p>
       </div>
 
       <v-divider class="my-4" />

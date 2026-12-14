@@ -704,7 +704,7 @@ export interface CheckoutLineSubscription {
   unitPriceAfter: string
   /** 1 = the order that started the subscription; 2+ = a recurring order. */
   sequence: number
-  /** pilot build: unit price in SEK, fixed quantity per delivery, first box contents, "Renews as". */
+  /** Subscriptions: unit price in SEK, fixed quantity per delivery, first box contents, "Renews as". */
   baseUnitPrice?: string
   quantityPerDelivery?: number
   firstBox?: string

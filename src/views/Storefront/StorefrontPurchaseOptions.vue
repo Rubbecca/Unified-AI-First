@@ -93,7 +93,7 @@ const props = defineProps<{
   /** One-time unit price (variant price when there is one), decimal string. */
   price: string
   currency: string
-  /** The widget configuration this product uses (the pilot merchant has 5); overrides the store-wide block settings. */
+  /** The widget configuration this product uses ; overrides the store-wide block settings. */
   config?: WidgetConfig
 }>()
 
@@ -168,7 +168,7 @@ function select(key: string): void {
 
 /**
  * A plan with a fixed quantity is priced per delivery (3 × unit − discount),
- * unless the merchant set a delivery price (the pilot merchant's 880 kr on the 3-month supply).
+ * unless the merchant set a delivery price (e.g. 880 kr on the 3-month supply).
  */
 function deliveryMoneyOf(c: PurchaseChoice): Money | null {
   if (!c.plan || !c.option) return null
